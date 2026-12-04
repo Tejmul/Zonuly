@@ -387,6 +387,11 @@ def finish(email_id: int, decision: dict | None) -> dict | None:
 
     note = decision.get("note")
     auto = bool(decision.get("auto"))
+    from jobhunter.outreach import review_mode
+
+    if auto and review_mode.is_manual():
+        # review issue 12: manual mode — a pattern writes the draft, you approve it
+        auto, note = False, f"{note}; review mode is manual — waiting for your Approve"
     if auto:
         with get_session() as session:
             e = session.get(Email, email_id)

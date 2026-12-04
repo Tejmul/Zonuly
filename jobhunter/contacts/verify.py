@@ -10,7 +10,6 @@
 #   class Verdict
 #   mx_hosts()       — Return a domain's MX hosts sorted by preference; empty tuple when the DNS lookup fails (cached…
 #   verify()         — Check an email address: syntax, then MX records, then an optional SMTP RCPT probe.
-#   best_candidate() — Verify candidates in order; return the first accepted, else the first plausible.
 # ── end of code map ──
 
 """Email verification: MX lookup + SMTP RCPT probe. Never sends mail.
@@ -142,16 +141,3 @@ def _rcpt_probe(host: str, email: str) -> tuple[bool | None, str]:
     return None, f"inconclusive ({code}): {detail}"
 
 
-# ZONULY ▸ people search · referrers ▸ people · contact discovery · email proof ▸ verify.best_candidate(): Verify candidates in order; return the first accepted, else the first plausible.
-def best_candidate(emails: list[str]) -> tuple[str | None, Verdict | None]:
-    """Verify candidates in order; return the first accepted, else the first plausible."""
-    fallback: tuple[str, Verdict] | None = None
-    for email in emails:
-        v = verify(email)
-        if v.confidence == "verified":
-            return email, v
-        if v.confidence == "pattern-guessed" and fallback is None:
-            fallback = (email, v)
-    if fallback:
-        return fallback
-    return None, None

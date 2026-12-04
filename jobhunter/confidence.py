@@ -85,6 +85,7 @@ from typing import Any
 from sqlmodel import col, select
 
 from jobhunter import CONFIG, admission
+from jobhunter import fresher as _fresher_rules
 from jobhunter import normalize as norm
 from jobhunter.db import Company, Contact, Job, get_session, init_db, utcnow
 
@@ -108,7 +109,7 @@ DEFAULT_BANDS = {"high": 65, "medium": 48, "low": 30}
 BAND_LABEL = {"high": "High", "medium": "Medium", "low": "Low", "long_shot": "Long shot"}
 MARKETS = ("india", "remote", "abroad")
 # bump when the scoring logic (not just the config) changes, so every role is re-scored
-ENGINE_VERSION = "selection-v2"
+ENGINE_VERSION = "selection-v3"   # v3 2026-12-05: fresher term from jobhunter/fresher.py
 
 
 # ZONULY ▸ remote from india ▸ scoring · selection confidence ▸ confidence.weights(): Selection-confidence term weights for a market (india, else the remote profile) from config.
@@ -251,11 +252,8 @@ _NO_SPONSOR = re.compile(r"((?:not|unable to|cannot|can't|do not|don't|won't|wil
                          r"[^.]{0,20}(?:visa|sponsorship)|no (?:visa )?sponsorship)", re.I)
 _LANGUAGE = re.compile(r"(fluen(?:t|cy)|native|proficien(?:t|cy)|business[- ]level|c1|c2)[^.]{0,40}\b(german|french|japanese|spanish|"
                        r"dutch|portuguese|mandarin|chinese|korean|italian|hebrew|arabic|polish|swedish|turkish)\b", re.I)
-_GIG = re.compile(r"\b(freelance|freelancer|task auditor|annotator|annotation|ai tutor|ai trainer|contract(?:or)? (?:role|position)|"
-                  r"part[- ]time|gig)\b", re.I)
-_ENG_TITLE = re.compile(r"\b(engineer(?:ing|s)?|developer|dev|sde|swe|programmer|architect|scientist|ml|machine learning|"
-                        r"devops|sre|full[- ]?stack|back[- ]?end|front[- ]?end|data|technical|tech|intern(?:ship)?|software|"
-                        r"research|platform|infrastructure|security|founding)\b", re.I)
+_GIG = _fresher_rules.GIG     # one definition, in fresher.py (review issue 7)
+_ENG_TITLE = _fresher_rules.ENG_TITLE
 _APPLICANTS = re.compile(r"(\d[\d,]*)\+?\s+(?:applicants|people (?:have )?applied)", re.I)
 
 
@@ -357,22 +355,26 @@ def term_recency(job: Job, w: float) -> Term:
 
 # ZONULY ▸ scoring ▸ scoring · selection confidence ▸ confidence.term_seniority(): Score the seniority term from title and stated years; internships and fresher-open roles score 1.0.
 def term_seniority(job: Job, key: str, w: float, exp) -> Term:
-    """Score the seniority term from title and stated years; internships and fresher-open roles score 1.0."""
+    """Score the seniority term from the fresher verdict (jobhunter/fresher.py, 2026-12-05 issue 1):
+    fresher 1.0, level not stated 0.6, not fresher at most 0.3 — a "2–5 years" role no longer earns
+    80% of the "Fresher-eligible" points, and the line says "not fresher" in so many words."""
+    from jobhunter import fresher
+
     title = job.title or ""
-    if norm.is_internship(title):
-        return Term(key, w, 1.0, f"an internship ({title[:60]}) — the fresher door", url=job.url)
-    if exp.fresher and (exp.min_years is None or exp.min_years <= 1):
-        return Term(key, w, 1.0, "open to freshers / new grads", quote=exp.fresher_quote, url=job.url)
-    if norm.is_senior(title):
-        return Term(key, w, 0.1, f"senior title: “{title[:70]}”", quote=title, url=job.url)
-    if exp.min_years is not None:
-        y = exp.min_years
-        v = 1.0 if y <= 1 else 0.8 if y <= 2 else 0.4 if y <= 3 else 0.2 if y <= 4 else 0.05
-        return Term(key, w, v, f"asks {y:g}{'+' if not exp.max_years else '–' + format(exp.max_years, 'g')} years",
-                    quote=exp.quote, url=job.url)
-    if re.search(r"\b(junior|jr\.?|associate|entry|graduate|new grad|sde ?(?:1|i)\b|engineer i\b|level 1)\b", title, re.I):
-        return Term(key, w, 0.9, f"junior-level title: “{title[:70]}”", quote=title, url=job.url)
-    return Term(key, w, 0.6, "no experience bar stated, title not senior")
+    v = fresher.classify(title, job.description)
+    if v.status == fresher.FRESHER:
+        if norm.is_internship(title):
+            return Term(key, w, 1.0, f"an internship ({title[:60]}) — the fresher door", url=job.url)
+        return Term(key, w, 1.0, f"fresher: {v.why}", quote=v.quote if v.quote != title else None, url=job.url)
+    if v.status == fresher.NOT_FRESHER:
+        if v.why == "senior title":
+            return Term(key, w, 0.1, f"not fresher — senior title: “{title[:70]}”", quote=title, url=job.url)
+        if v.why.startswith("asks") and exp.min_years is not None:
+            y = exp.min_years
+            val = 0.3 if y <= 2 else 0.2 if y <= 3 else 0.1 if y <= 4 else 0.05
+            return Term(key, w, val, f"not fresher — {v.why}", quote=v.quote, url=job.url)
+        return Term(key, w, 0.15, f"not fresher — {v.why}", quote=v.quote, url=job.url)
+    return Term(key, w, 0.6, "level not stated — unknown, not counted as fresher")
 
 
 # ZONULY ▸ scoring ▸ scoring · selection confidence ▸ confidence.term_skills(): Score the skills term by blending needs-brief stack coverage, lexical fit and the rubric score.

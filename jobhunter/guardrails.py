@@ -63,7 +63,6 @@
 #   ready_counts()          — company_id -> (ready referrers, of them with an address) — is_ready, any role.
 #   refresh_complete()      — Recompute company.complete / complete_missing for every active company.
 #   set_email_pattern()     — Store a learned pattern with its evidence. Only a `confirmed` verdict sets
-#   set_pattern_address()   — Give a ready referrer with a real name and no address its pattern address —
 #   downgrade_affiliation() — A re-check that no longer places them there: unconfirmed, with the reason kept.
 #   set_recheck()           — Store the rolling re-check's verdict: the parts that failed (each kept as a reject
 #   sweep_stale_hiring()    — 'verified' older than HIRING_STALE_DAYS → needs_recheck (hiring_verify re-reads it).
@@ -250,6 +249,61 @@ _EN_WORDS = {"the", "and", "of", "to", "for", "a", "an", "is", "with", "that", "
              "on", "your", "by", "from", "it", "their", "you", "are", "platform", "helps", "build"}
 
 
+# 2026-12-05, review issue 4: five stored descriptions that were not descriptions —
+#   latch.bio  "SEP2026TxBench-Oligonucleotide Discovery: Benchmarking AI Agents on …" (a paper title)
+#   Namespace  "Founded in 2002, … EuroDNS is one of Europe's leading domain name registrars" (another company)
+#   Magentic   "5 lessons on driving digital worker adoption from global manufacturers" (a blog headline)
+#   Scarlet    "“We've been amazed by Scarlet. We simply couldn't have found a better …" (a testimonial)
+#   Clera      "Based on your profile, here are 2 roles you're a strong fit for" (the app's own UI)
+_QUOTE = re.compile(r"^[“\"‘'«]|\b(we(?:'|’)ve been amazed|couldn(?:'|’)?t have (?:found|asked)|highly recommend|"
+                    r"game[- ]changer for us|our team loves|testimonial)\b", re.I)
+_UI_TEXT = re.compile(r"\b(based on your profile|here are \d+ \w+|you(?:'|’)re a strong fit|sign in to|log in to|"
+                      r"click here|create (?:an|your) account|add to cart|your dashboard|upload your resume|"
+                      r"no results found|loading\.\.\.|page not found|enable javascript)\b", re.I)
+_PAPER = re.compile(r"^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s?\d{4}|"
+                    r"\b(arxiv|preprint|et al\.|proceedings of|ieee|neurips|icml|iclr)\b", re.I)
+_PAPER_TITLE = re.compile(r"^[^.]{3,100}:\s+(benchmark\w*|towards|a survey|evaluating|learning|on the|"
+                          r"rethinking|scaling|understanding)\b", re.I)
+_LISTICLE = re.compile(r"^(?:\d+|top \d+|five|ten|seven|three)\s+(lessons|ways|tips|reasons|things|steps|"
+                       r"trends|questions|mistakes|ideas|strategies|examples|takeaways)\b|"
+                       r"^(how to|why you|what is|the ultimate guide|a guide to|introducing|announcing|"
+                       r"everything you need)\b", re.I)
+_OTHER_SUBJECT = re.compile(r"(?:^|[,.;]\s+)(?P<subj>[A-Z][\w&.'’-]+(?:\s+[A-Z][\w&.'’-]+){0,2})\s+"
+                            r"(?:is|are|was)\s+(?:one of|a leading|the leading|an? (?:\w+\s){0,3}?"
+                            r"(?:company|firm|registrar|agency|provider|bank|startup|manufacturer|brand))\b")
+#: text that is about something else than what the company does: FAQ pages, database blurbs,
+#: parked domains, questions, filings (the stored rows the brief's rule must catch)
+_NOT_WHAT_THEY_DO = re.compile(
+    r"^frequently asked questions|\bwhere is [^?]{0,80}headquarters\?|\bhow much funding has\b|"
+    r"\blatest round of [$€£₹][\d.,]+\s?[mbk]? is (?:below|above) the median\b|"
+    r"\bdo you own this website\b|\bthis domain (?:is|may be) for sale\b|\bbuy this domain\b|"
+    r"\bfunding round history includes\b|\bcertificate of incorporation\b|"
+    r"^information on valuation, funding\b|^see [^.]{0,60} funding rounds, investors\b|"
+    r"\bhas raised [\d.,]+\s?[mbk]?\s?(?:usd|eur|inr)? across \d+ funding rounds\b|"
+    r"^in the current funding round\b|"
+    r"^what is the (?:ownership|shareholding)\b", re.I)
+
+
+def _other_company(t: str, name: str, domain: str | None) -> str | None:
+    """A subject named in the text ("…, EuroDNS is one of Europe's leading registrars") that is not
+    this company: not its name and not its domain's label (a product named like the domain —
+    "Cursor is…" for cursor.com — is theirs)."""
+    label = (domain or "").lower().split(".")[0]
+    for m in _OTHER_SUBJECT.finditer(t):
+        subj = m.group("subj").strip()
+        first = subj.split()[0].lower().strip("'’s")
+        if first in {"we", "our", "it", "this", "the", "a", "an", "your", "every", "their", "its", "founded"}:
+            continue
+        if names_company(subj, name, domain):
+            continue
+        key = re.sub(r"[^a-z0-9]", "", subj.lower())
+        own = re.sub(r"[^a-z0-9]", "", name.lower())
+        if label and (label in key or key in label) or own and (own[:6] in key or key[:6] in own):
+            continue            # the domain's label or a variant of the name ("Healthify" for HealthifyMe)
+        return subj
+    return None
+
+
 # ZONULY ▸ validation · guardrails ▸ filtering · validation ▸ guardrails._english(): Return True when text reads as English: mostly ASCII letters and enough common English words.
 def _english(text: str) -> bool:
     """Return True when text reads as English: mostly ASCII letters and enough common English words."""
@@ -307,6 +361,20 @@ def description(text: str | None, *, name: str, domain: str | None = None, own_s
         return _no("a funding headline, not a description", t)
     if _INDUSTRY_LABEL.match(t):
         return _no("an industry label, not a description", t)
+    if _QUOTE.search(t):
+        return _no("a quote or testimonial, not a description", t)
+    if _UI_TEXT.search(t):
+        return _no("app or button text, not a description", t)
+    if _PAPER.search(t) or _PAPER_TITLE.search(t):
+        return _no("a paper title, not a description", t)
+    if _LISTICLE.search(t):
+        return _no("a blog or article title, not a description", t)
+    if not names_company(t, name, domain):
+        other = _other_company(t, name, domain)
+        if other:
+            return _no(f"about another company ('{other}')", t)
+    if _NOT_WHAT_THEY_DO.search(t) or (t.endswith("?") and t.count(".") == 0):
+        return _no("does not say what the company does (FAQ, database blurb, question, parked page)", t)
     if len(t) < DESC_MIN:
         return _no(f"too short ({len(t)} chars, need {DESC_MIN})", t)
     named = names_company(t, name, domain)
@@ -366,6 +434,66 @@ def funding_amount(amount: Any, evidence: str | None, *, labelled_debt: bool = F
     if ev and _REVENUE.search(ev) and not re.search(r"\b(raised|raises|round|series|seed|funding)\b", ev, re.I):
         return _no("revenue or volume, not a raise", amt)
     return Check(True, round(amt, 3))
+
+
+# 2026-12-05, review issue 6: latch.bio's header said "RAISED —" while its funding text read
+# "Total Funding: USD 163,200,000 - Series b (2026-04-01): USD 130." — the text was stored, the
+# structured fields were not. Two shapes occur: a directory line, and a news headline.
+_RAISE_WORDS = r"(?:raises|raised|secures|secured|bags|lands|nabs|closes|closed|has raised|announces)"
+_HEADLINE_AMT = re.compile(
+    _RAISE_WORDS + r"\s+(?:a\s+)?(?:total of\s+)?(?:over\s+|nearly\s+|about\s+|~)?"
+    r"(?P<cur>[$€£₹]|usd|eur|inr|rs\.?)\s?(?P<num>[\d.,]+)\s*(?P<unit>million|mn|m\b|billion|bn|b\b|k\b|crore|cr\b|lakh)?",
+    re.I)
+_TOTAL_WORDS = re.compile(r"\b(total of|in total|to date|across \d+ (?:funding )?rounds|over \d+ (?:funding )?rounds)\b", re.I)
+_VC_FUND = re.compile(r"\b(competitors have raised|and its competitors|debut fund|new fund|fund (?:i|ii|iii|iv|v|\d)\b|venture fund|closes? (?:its|a) \$?[\d.]+\s?\w* fund)\b", re.I)
+_TO_USD = {"$": 1.0, "usd": 1.0, "€": 1.08, "eur": 1.08, "£": 1.27, "₹": 1 / 88, "inr": 1 / 88, "rs": 1 / 88, "rs.": 1 / 88}
+
+
+def _usd_m(num: str, unit: str | None, cur: str) -> float | None:
+    try:
+        v = float(num.replace(",", "").rstrip("."))
+    except ValueError:
+        return None
+    u = (unit or "").lower()
+    v *= {"billion": 1000, "bn": 1000, "b": 1000, "k": 0.001, "crore": 10, "cr": 10, "lakh": 0.1}.get(u, 1)
+    if not u and v >= 10_000:            # a bare figure in dollars: "USD 163,200,000"
+        v /= 1_000_000
+    if u in ("crore", "cr", "lakh"):     # crores and lakhs are rupees: 10 / 0.1 million rupees
+        return round(v / 88, 3)
+    return round(v * _TO_USD.get(cur.lower(), 1.0), 3)
+
+
+# ZONULY ▸ validation · guardrails · enrichment ▸ filtering · validation ▸ guardrails.parse_funding_text(): Structured funding from stored text: the latest round's amount, the total raised, its date and stage.
+def parse_funding_text(text: str | None) -> dict:
+    """{"amount_usd_m", "total_usd_m", "announced", "stage"} read from a funding line, only what the
+    text states (2026-12-05, issue 6). A directory line ("Total Funding: USD 163,200,000 - Series b
+    (2026-04-01): USD 130.") gives the total, the latest round, its date and stage; a headline
+    ("Pixxel raises $100 million") gives the round amount. Every amount must pass funding_amount
+    (no debt, no grant, no revenue); a VC firm closing its own fund is not funding."""
+    out: dict = {"amount_usd_m": None, "total_usd_m": None, "announced": None, "stage": None}
+    t = re.sub(r"\s+", " ", text or "")
+    if not t:
+        return out
+    # the directory card has its own parser; it refuses a round figure cut at the decimal
+    # ("USD 130.") because $130M and $130.5M read the same there — left empty, never guessed
+    card = admission.parse_funding_card(t)
+    for k in out:
+        v = card.get(k)
+        if k in ("amount_usd_m", "total_usd_m") and v is not None and not funding_amount(v, "total funding " + t[:200]):
+            v = None
+        out[k] = v
+    if out["amount_usd_m"] is None and not _VC_FUND.search(t):
+        for m in _HEADLINE_AMT.finditer(t):
+            v = _usd_m(m.group("num"), m.group("unit"), m.group("cur"))
+            sentence = t[max(0, m.start() - 80):m.end() + 60]
+            if not v or not funding_amount(v, sentence):
+                continue
+            if _TOTAL_WORDS.search(t[m.start():m.end() + 40]):
+                out["total_usd_m"] = out["total_usd_m"] or v
+            else:
+                out["amount_usd_m"] = v
+            break
+    return out
 
 
 # ZONULY ▸ validation · guardrails ▸ filtering · validation ▸ guardrails._parse_date(): (datetime, normalised text) for 'YYYY', 'YYYY-MM', 'YYYY-MM-DD', an ISO stamp or
@@ -630,6 +758,75 @@ def person_name(raw: str | None) -> Check:
         n = " ".join(w.capitalize() for w in words)
         return Check(True, n, confidence="low", flags=["re-cased"])
     return Check(True, n, confidence="high")
+
+
+# ------------------------------------------------------------------ a lead must be a person (issue 3)
+
+#: 2026-12-05, review issue 3: Quest Global's /services/ pages gave us "Let's connect", "Hi-Tech
+#: Facilities", "Digital Design", "Data-driven design" and "Specialized testing environments" as
+#: people, one with a stray `">` in the title. Words a page heading uses and a name never does.
+_HEADING_WORDS = re.compile(
+    r"\b(connect|design|designs|services?|solutions?|facilities|facility|environments?|engineering|about|"
+    r"contact|careers?|learn more|our team|testing|innovation|digital|data-driven|overview|industries|"
+    r"capabilities|resources|insights|case stud(?:y|ies)|read more|get started|sign up|subscribe|newsletter|"
+    r"home|blog|news|events?|pricing|features?|customers?|partners?|products?|platforms?|technology|takeaways?|"
+    r"technologies|consulting|management|operations|manufacturing|sustainability|sustainable|"
+    r"specialized|transformation|workflows?|policy|privacy|apply|openings|success|manifesto|"
+    r"mission|vision|values|leadership team|why us|what we do|who we are|let'?s|join us|request|demo)\b",
+    re.I)
+_HTML_CHARS = re.compile(r"[<>\"=]")
+_NAMED_AT = re.compile(r"\b(?:named|published) at (https?://\S+)")
+#: a page about the company's offer, not its people
+_OFFER_PAGE = re.compile(r"/(services?|solutions?|products?|blog)(/|$)", re.I)   # the brief's four, no more
+_PEOPLE_PAGE = re.compile(r"/(team|about|people|leadership|founders?|our-team|who-we-are|company)(/|$|-)", re.I)
+
+
+# ZONULY ▸ validation · guardrails · people search · referrers ▸ filtering · validation ▸ guardrails.strip_html(): A title or headline with HTML tags, entities and stray fragments (`">`, `/>`) removed.
+def strip_html(text: str | None) -> str | None:
+    """A title or headline with HTML tags, entities and stray fragments (`">`, `/>`) removed."""
+    if text is None:
+        return None
+    import html as _html
+
+    t = _html.unescape(str(text))
+    t = re.sub(r"<[^>]{0,200}>", " ", t)                    # whole tags
+    t = re.sub(r"\s*[\"']?\s*/?>\s*", " ", t)               # a tag's tail left behind: `">`, `/>`
+    t = re.sub(r"<\s*/?\s*[a-z][^\s]*", " ", t, flags=re.I)  # a tag's head cut off
+    return re.sub(r"\s+", " ", t).strip() or None
+
+
+# ZONULY ▸ validation · guardrails · people search · referrers ▸ filtering · validation ▸ guardrails.lead_name(): Can this be a lead — a real person's name, from a page about people? A quarantine reason, or ok.
+def lead_name(name: str | None, *, notes: str | None = None, name_source: str | None = None,
+              has_profile: bool = False) -> Check:
+    """Can this be a lead? A name a page heading would use, HTML, one word that is not a known
+    first name, more than five words, or a name read off a services / solutions / products / blog
+    page is refused (2026-12-05, issue 3). No name at all is fine: a commit author known by a
+    login is still a person — this guard is about names that are present and wrong. A one-word
+    name passes only when it is a known first name or the row has a profile (`has_profile`)."""
+    if not name or not str(name).strip():
+        return Check(True, None)
+    raw = str(name)
+    if _HTML_CHARS.search(raw):
+        return _no("HTML in the name", raw)
+    n = re.sub(r"\s+", " ", raw).strip()
+    if _HEADING_WORDS.search(n):
+        return _no("a page heading, not a person", raw)
+    m = _NAMED_AT.search(notes or "")
+    if m:
+        url = m.group(1).rstrip(").,;")
+        path = re.sub(r"^https?://[^/]+", "", url)
+        if _OFFER_PAGE.search(path) and not _PEOPLE_PAGE.search(path):
+            return _no(f"read off a page about their offer ({path[:60]}), not a team page", raw)
+    if len(n.split()) == 1 and (name_source or "") in ("address-first", "github-first") and first_name_only(n):
+        return Check(True, n, confidence="medium", flags=["first-only"])
+    if len(n.split()) == 1 and has_profile:
+        # one word on a row with a GitHub / LinkedIn / handle is a person known by a login, not
+        # a page heading — it waits for a real name (contacts/names.py), it is not junk
+        return Check(True, n, confidence="low", flags=["login-as-name"])
+    chk = person_name(n)
+    if not chk:
+        return chk
+    return Check(True, chk.value, confidence=chk.confidence)
 
 
 #: 2026-10-17: a first name alone, for a greeting ("Hi Ankush,") — read off an address
@@ -1358,6 +1555,8 @@ def is_ready(contact: Contact) -> bool:
         return False
     if getattr(contact, "do_not_contact", None):
         return False      # they asked not to be written to (outreach/suppress.py)
+    if getattr(contact, "quarantined", None):
+        return False      # a page heading or a format example, not a person (issue 3, 2026-12-05)
     # a referral is asked of a person: an address with no name and no profile behind it
     # is a mailbox someone pasted on a page, whatever domain it is on
     if not (contact.name or contact.handle or contact.github or contact.linkedin):
@@ -1407,20 +1606,34 @@ def _can_refer_classes() -> list[str]:
 
 
 # ZONULY ▸ validation · guardrails · people search · referrers ▸ filtering · validation ▸ guardrails.referrer_counts(): company_id -> (confirmed-current referrers, of them with an address).
-def referrer_counts(session) -> dict[int, tuple[int, int]]:
-    """company_id -> (confirmed-current referrers, of them with an address)."""
+def _usable_address(addr: str | None) -> bool:
+    """An address a referral could go to: well-formed and a person's, not an inbox (info@, careers@).
+    is_ready checks contact.email; an unproved one on email_unverified was counted unchecked."""
+    if not addr:
+        return False
+    chk = email(addr)
+    return chk.ok and chk.value[1] != "generic"
+
+
+def referrer_counts(session, *, proved_only: bool = False) -> dict[int, tuple[int, int]]:
+    """company_id -> (confirmed-current referrers, of them with an address).
+
+    `proved_only` counts only a proved, mailable address (metrics.has_address) — what every page
+    shows since 2026-12-05. The default is the completeness bar's older reading, kept until that
+    bar is decided again."""
     from sqlmodel import col, func, select
 
     # 2026-10-30: an address set aside unproved (email_unverified) still counts for the Atlas —
     # the company has a reachable person; only the sender demands a proved address
-    rows = session.exec(select(Contact.company_id, func.coalesce(Contact.email, Contact.email_unverified)).where(
+    addr = Contact.email if proved_only else func.coalesce(Contact.email, Contact.email_unverified)
+    rows = session.exec(select(Contact.company_id, addr).where(
         col(Contact.affiliation).in_(READY), col(Contact.role_class).in_(_can_refer_classes()),
         (col(Contact.email_kind).is_(None)) | (Contact.email_kind != "generic"))).all()
     out: dict[int, list[int]] = {}
     for cid, em in rows:
         e = out.setdefault(cid, [0, 0])
         e[0] += 1
-        e[1] += 1 if em else 0
+        e[1] += 1 if _usable_address(em) else 0
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
@@ -1499,7 +1712,7 @@ def ready_counts(session) -> dict[int, tuple[int, int]]:
             continue
         e = out.setdefault(p.company_id, [0, 0])
         e[0] += 1
-        e[1] += 1 if (p.email or p.email_unverified) else 0   # see referrer_counts
+        e[1] += 1 if _usable_address(p.email or p.email_unverified) else 0   # see referrer_counts
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
@@ -1557,33 +1770,6 @@ def set_email_pattern(session, company: Company, verdict: dict, *, channel: str 
         company.email_pattern = None
         return "cleared"
     return "unchanged"
-
-
-# ZONULY ▸ validation · guardrails · people search · referrers ▸ filtering · validation ▸ guardrails.set_pattern_address(): Give a ready referrer with a real name and no address its pattern address —
-def set_pattern_address(session, contact: Contact, company: Company, address: str, *,
-                        evidence: str, mx_ok: bool) -> bool:
-    """Give a ready referrer with a real name and no address its pattern address —
-    labelled pattern-guessed (it falls under the guessed-address send cap), never verified.
-
-    2026-10-30: OFF. A made-up address is never written (Tejmul: guessed addresses bounced and
-    the Gmail was blocked). Kept as a refusal so every caller gets False."""
-    if True:
-        return False
-    if contact.email or not is_ready(contact) or not mx_ok:
-        return False
-    chk = email(address, domain=company.domain)
-    if not chk or chk.value[1] != "company":
-        reject(session, company_id=company.id, contact_id=contact.id, field="contact.email", value=address,
-               reason=chk.reason if not chk else f"pattern address is {chk.value[1]}, not on their domain",
-               channel="pattern")
-        return False
-    contact.email, contact.email_kind, contact.confidence = chk.value[0], "company", "pattern-guessed"
-    contact.research_notes = f"{contact.research_notes or ''}\nemail by pattern: {evidence}".strip()[:2000]
-    session.add(contact)
-    session.add(ExtractionWrite(company_id=company.id, contact_id=contact.id, field="contact.email",
-                                value=chk.value[0], evidence=evidence[:400], source=company.domain,
-                                channel="pattern", confidence="pattern-guessed"))
-    return True
 
 
 # ZONULY ▸ validation · guardrails ▸ filtering · validation ▸ guardrails.downgrade_affiliation(): A re-check that no longer places them there: unconfirmed, with the reason kept.
@@ -1680,6 +1866,6 @@ __all__ = [
     "address_confidence", "reject", "record", "put", "set_description", "set_funding", "set_valuation",
     "set_hiring", "vet_contact", "is_ready", "completeness", "refresh_completeness", "referrer_counts",
     "sweep", "sweep_stale_hiring", "relabel_contact", "label_unlabelled", "SHOWN_PARTS", "complete_bar",
-    "ready_counts", "refresh_complete", "set_email_pattern", "set_pattern_address", "downgrade_affiliation",
+    "ready_counts", "refresh_complete", "set_email_pattern", "downgrade_affiliation",
     "set_recheck",
 ]

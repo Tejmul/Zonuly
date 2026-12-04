@@ -31,6 +31,7 @@ import {
 } from "../outreach/_review/review";
 import { PatternsPanel } from "./patterns";
 import { SendPlanPanel, type SendPlan } from "./plan";
+import { ReviewModeSentence } from "@/components/review-mode";
 
 const FLAG_LABEL: Record<string, string> = {
   faithfulness: "unsupported claim", ai_tell: "reads machine-written", length: "length", one_ask: "more than one ask",
@@ -175,7 +176,7 @@ function Queue() {
     <>
       <PageHead
         title="Review queue"
-        description="Nothing is sent until it is approved — by you, or by a pattern you approved (each one can be undone until it sends). Edit freely: what you save is what goes out."
+        description={<><ReviewModeSentence /> Edit freely: what you save is what goes out.</>}
         action={
           <>
             <OperatorOnly>

@@ -9,8 +9,16 @@ from datetime import datetime, timedelta
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
-from jobhunter.db import Company, Contact, Email, EmailCheck, utcnow
+from jobhunter.db import Company, Contact, Email, EmailCheck, Job, utcnow
 from jobhunter.outreach import inboxes, ledger, sender, verify_address, warmup
+
+
+@pytest.fixture(autouse=True)
+def _auto_review_mode(monkeypatch):
+    """These tests are about the rules approving and the sender sending: review mode auto
+    (2026-12-05, issue 12 — manual is the default and is tested in test_review_mode.py)."""
+    monkeypatch.setenv("ZONULY_REVIEW_MODE", "auto")
+
 
 ZOHO = inboxes.Inbox(key="zoho-test", address="tejmul@tejmul.in", name="Tejmul Movin", smtp_host="smtp.zoho.in",
                      imap_host="imap.zoho.in", password_env="ZOHO_PASS_TEST", cap=30,
@@ -45,10 +53,12 @@ def _people(engine, specs, *, proved: bool = True):
     out = []
     with Session(engine) as s:
         for comp, person, conf in specs:
-            c = Company(name=comp, domain=f"{comp.lower()}.com")
+            c = Company(name=comp, domain=f"{comp.lower()}.com", description="Builds payment software for merchants, with one API for every rail.")
             s.add(c)
             s.commit()
             s.refresh(c)
+            s.add(Job(company_id=c.id, company_name=c.name, title="SDE I", url=f"u-{c.id}", fingerprint=f"fp-{c.id}", source="t", description="0-1 years of experience."))  # a fresher engineering role (issue 12)
+            s.commit()
             addr = f"{person.split()[0].lower()}@{comp.lower()}.com"
             # db._only_verified_addresses keeps an address on contact.email only when a `safe`
             # email_check row already proves it (2026-10-30). Without this the fixture's person
@@ -60,7 +70,7 @@ def _people(engine, specs, *, proved: bool = True):
             # the CONTACT is always a found, verified address: db.looks_guessed refuses to store
             # one whose provenance says "pattern-guessed" (2026-11-02), and these tests are about
             # how an inbox paces sending by the EMAIL's address_confidence, which `_email` sets.
-            p = Contact(company_id=c.id, name=person, email=addr,
+            p = Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=c.id, name=person, email=addr,
                         source="github", confidence="verified", affiliation="verified-current",
                         affiliation_source="org-member", email_kind="company")
             s.add(p)

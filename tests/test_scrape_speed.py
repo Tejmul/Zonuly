@@ -141,7 +141,7 @@ def test_catch_up_does_not_redraft_a_company_whose_draft_was_rejected(engine, mo
             s.refresh(c)
             ids.append(c.id)
             s.add(EmailCheck(address=f"asha@{name.lower()}.com", verdict="safe", source="reacher")); s.commit()
-            s.add(Contact(company_id=c.id, name="Asha Rao", email=f"asha@{name.lower()}.com", role_class="engineer",
+            s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=c.id, name="Asha Rao", email=f"asha@{name.lower()}.com", role_class="engineer",
                           confidence="verified", source="github"))
             s.add(_decision(c.id, "Bengaluru", len(ids)))
         s.add(Email(company_id=ids[0], contact_id=1, to_email="asha@recro.com", subject="s", body="b",

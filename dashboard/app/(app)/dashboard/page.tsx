@@ -26,6 +26,7 @@ import { rise } from "@/components/anim";
 import { ErrorNote, Loading } from "@/components/ui/primitives";
 import { OperatorOnly } from "@/components/access";
 import { Delta, Gauge, Ribbon, Stack, Trend, type Row } from "@/components/charts";
+import { ReviewModeSentence, useReviewMode } from "@/components/review-mode";
 
 type Net = {
   stats: Record<string, number>;
@@ -49,7 +50,9 @@ type Overview = {
   companies: number;
   companies_all?: number;
   companies_filling?: number;
-  contacts: { total: number; verified: number; by_confidence?: Record<string, number> };
+  /** review issue 9: total = metrics.people_total, ready = metrics.ready_referrers, verified = metrics.people_with_address */
+  contacts: { total: number; ready?: number; verified: number; by_confidence?: Record<string, number> };
+  companies_tracked?: number;
   /* The fields below arrived with the redesign; an older API omits them and the
      panels that need them wait rather than break. */
   weekly?: { weeks: string[]; companies: number[]; jobs: number[]; contacts: number[] };
@@ -93,6 +96,7 @@ export default function Dashboard() {
   const root = useRef<HTMLDivElement>(null);
   const net = useApi<Net>("/api/network");
   const ov = useApi<Overview>("/api/overview");
+  const reviewMode = useReviewMode();   // review issue 12: the text says the mode the API is in
 
   useGSAP(() => { if (ov.data) rise("[data-card]", { stagger: 0.04 }); },
     { scope: root, dependencies: [!!ov.data] });
@@ -105,8 +109,9 @@ export default function Dashboard() {
   const ready = (net.data?.companies ?? []).filter((c) => c.bet)
     .sort((a, b) => (b.anywhere > 0 ? 1 : 0) - (a.anywhere > 0 ? 1 : 0) || b.leads - a.leads || b.fresher - a.fresher);
   const readyCount = stats.bets ?? ready.length;
+  // contacts.verified = people with a proved, mailable address (jobhunter/metrics.py) — the same
+  // number as "With a proved address" below, on Leads and on Scraping health
   const verifiedRatio = o.contacts.total ? o.contacts.verified / o.contacts.total : 0;
-  const conf = o.contacts.by_confidence ?? {};
   const weekly = o.weekly;
   const weekLabels = weekly ? weekly.weeks.map(weekLabel) : [];
   const d = o.deltas;
@@ -134,8 +139,8 @@ export default function Dashboard() {
           </h1>
           <p className="mt-1 max-w-[64ch] text-[13px] leading-relaxed text-ink-2">
             One machine, left to right: collect roles from public boards, keep the ones that fit you,
-            check the company is really hiring, find a person inside who could refer you, then stop
-            and wait for your approval.
+            check the company is really hiring, find a person inside who could refer you, then stop at the
+            review gate. <ReviewModeSentence />
           </p>
         </div>
         <div className="flex flex-col items-end gap-1.5">
@@ -180,8 +185,10 @@ export default function Dashboard() {
           icon={<Users size={20} />}
           tint="stone"
           value={o.contacts.total}
-          label="People who could refer you"
-          trail={d ? <Delta now={d.contacts.this_week} before={d.contacts.last_week} /> : null}
+          label="People found"
+          trail={typeof o.contacts.ready === "number"
+            ? <span className="text-[12.5px] text-ink-3" title="confirmed at the company now and able to refer — the Leads page's Ready referrers">{nf(o.contacts.ready)} ready to ask</span>
+            : d ? <Delta now={d.contacts.this_week} before={d.contacts.last_week} /> : null}
         />
       </section>
 
@@ -214,12 +221,12 @@ export default function Dashboard() {
       {/* ------------------------------------------------- gauge + ready */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <Card className="lg:col-span-5">
-          <CardHead title="Addresses you can trust" sub="A bounce counts against your Gmail, so only verified addresses are sent to by default." />
-          <Gauge ratio={verifiedRatio} label="Verified" ariaLabel={`${Math.round(verifiedRatio * 100)}% of people found have a verified address`} />
+          <CardHead title="Addresses you can trust" sub="Only an address proved deliverable and found somewhere real is kept, shown or written to." />
+          <Gauge ratio={verifiedRatio} label="Proved" ariaLabel={`${Math.round(verifiedRatio * 100)}% of people found have a proved address`} />
           <div className="mt-4 grid grid-cols-3 rounded-lg bg-surface-2 px-1.5 py-3 text-center">
-            <Triple label="All people" value={o.contacts.total} />
-            <Triple label="Scraped, unchecked" value={conf.scraped ?? o.contacts.total - o.contacts.verified - (conf["pattern-guessed"] ?? 0)} divider />
-            <Triple label="Pattern-guessed" value={conf["pattern-guessed"] ?? 0} divider />
+            <Triple label="People found" value={o.contacts.total} />
+            <Triple label="With a proved address" value={o.contacts.verified} divider />
+            <Triple label="No address yet" value={o.contacts.total - o.contacts.verified} divider />
           </div>
         </Card>
 
@@ -294,11 +301,11 @@ export default function Dashboard() {
               <div className="mt-2.5 font-medium text-ink-2">people found so far</div>
               <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-surface-2 px-3.5 py-3">
                 <div>
-                  <dt className="text-[12px] text-ink-2">With an address</dt>
+                  <dt className="text-[12px] text-ink-2">With a proved address</dt>
                   <dd className="tnum mt-0.5 text-[18px] font-semibold">{nf(leads.with_email)}</dd>
                 </div>
                 <div className="border-l border-line-strong pl-3">
-                  <dt className="text-[12px] text-ink-2">Companies with someone to ask</dt>
+                  <dt className="text-[12px] text-ink-2">Companies with a proved address</dt>
                   <dd className="tnum mt-0.5 text-[18px] font-semibold">{nf(leads.companies_with_lead)}</dd>
                 </div>
               </dl>
@@ -327,7 +334,9 @@ export default function Dashboard() {
           <div>
             <h2 className="text-[15px] font-semibold tracking-[-0.01em]">From a draft to a yes</h2>
             <p className="mt-1 max-w-[60ch] text-[12.5px] text-ink-3">
-              Nothing moves right without you clicking approve. Replies are read back from the same Gmail thread and classified.
+              {reviewMode === "manual"
+                ? "Nothing moves right without you clicking Approve on the exact draft."
+                : "In auto review mode the rules approve; you can still approve or reject in the Queue."} Replies are read back from the same Gmail thread and classified.
             </p>
             {senderLine ? <p className="mt-1 text-[12.5px] text-ink-2">Sends as <span className="font-medium text-ink">{senderLine}</span></p> : null}
           </div>
@@ -336,7 +345,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-2 gap-y-4 sm:grid-cols-3 xl:grid-cols-6">
           <Stage n={readyCount} label="Ready" explain="The pool every draft is drawn from" first accent />
           <Stage n={f.drafted ?? 0} label="Drafted" explain="Written with its evidence attached" />
-          <Stage n={f.approved ?? 0} label="Approved" explain="The gate: you read it first" />
+          <Stage n={f.approved ?? 0} label="Approved" explain={reviewMode === "manual" ? "The gate: you approve each one" : "The gate: approved by the review rules"} />
           <Stage n={f.sent ?? 0} label="Sent" explain="From your own Gmail, in the window" />
           <Stage n={f.replied ?? 0} label="Replied" explain="Positive · declined · closed · neutral" />
           <Stage n={f.positive ?? 0} label="Said yes" explain="Agreed to refer, or to talk" />

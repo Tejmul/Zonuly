@@ -557,7 +557,7 @@ def parse_funding_card(text: str | None) -> dict:
 
 
 _RAISE_WORDS = re.compile(r"\b(raised|raises|raising|total funding|in funding|funding round|series [a-k]|"
-                          r"seed|round|valuation|valued|investment|invested|backed)\b", re.I)
+                          r"seed|round|valuation|valued|investment|invested|backed|secures|secured|bags|bagged|lands|landed|nabs)\b", re.I)
 
 
 # ZONULY ▸ admission gate · filtering ▸ filtering · admission gate ▸ admission.credible_amount(): Is this amount a raise, and not revenue, transaction volume or a pricing table?

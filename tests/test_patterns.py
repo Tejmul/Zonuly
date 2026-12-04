@@ -14,6 +14,14 @@ from jobhunter import proposals
 from jobhunter.db import EmailCheck, Company, Contact, Email, EmailPattern, EmailProposal, Job
 from jobhunter.outreach import compose, drafter, patterns, sender
 
+
+@pytest.fixture(autouse=True)
+def _auto_review_mode(monkeypatch):
+    """These tests are about the rules approving and the sender sending: review mode auto
+    (2026-12-05, issue 12 — manual is the default and is tested in test_review_mode.py)."""
+    monkeypatch.setenv("ZONULY_REVIEW_MODE", "auto")
+
+
 MISTRAL = ("Fine-tuned Mistral 7B (REV A) using LoRA/QLoRA on 2,000+ curated Q&A pairs with system prompt injection, "
            "improving response accuracy from 20% to 92%; deployed on RunPod Serverless with Qdrant for per-user vector memory")
 
@@ -66,7 +74,7 @@ def _person(engine, *, company: str, name: str, repo: str) -> tuple[int, int]:
         s.refresh(co)
         job = Job(title="Backend Engineer", company_id=co.id, company_name=company, url=f"https://{slug}.ai/jobs/1",
                   source="ashby", needs_brief=json.dumps(_brief(slug)))
-        p = Contact(company_id=co.id, name=name, email=addr, source="github",
+        p = Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=co.id, name=name, email=addr, source="github",
                     confidence="verified", affiliation="verified-current", affiliation_source="org-member",
                     email_kind="company", role=f"Senior Software Engineer at {company}", role_class="engineer",
                     referral_rank=1, affiliation_evidence=f"company address, committed to {slug}/{repo} on 2026-09-01")

@@ -98,7 +98,7 @@ KEY_LAST, KEY_HISTORY = "audit:last", "audit:history"
 
 FIELDS = ("description", "funding_stage", "funding_amount", "funding_date", "investors", "valuation",
           "hiring_known", "hiring_verified", "careers_url", "has_people", "people_with_email",
-          "referrers_3", "referrer_with_email", "complete")
+          "referrers_3", "referrer_with_email", "complete", "all_fields")
 
 
 # ------------------------------------------------------------------ measurements
@@ -108,10 +108,13 @@ def fill_rates(session) -> dict:
     """{companies, rates: {field: 0–1}, counts: {field: n}} over active companies."""
     rows = session.exec(select(Company).where(col(Company.status).is_(None))).all()
     n = len(rows) or 1
-    people = dict(session.exec(select(Contact.company_id, func.count()).group_by(Contact.company_id)).all())
-    with_email = dict(session.exec(select(Contact.company_id, func.count()).where(
-        col(Contact.email).is_not(None)).group_by(Contact.company_id)).all())
-    refs = guardrails.referrer_counts(session)
+    from jobhunter import metrics
+
+    people = dict(session.exec(select(Contact.company_id, func.count()).where(metrics.IS_PERSON)
+                               .group_by(Contact.company_id)).all())
+    # the one definition every page uses: a proved, mailable address (jobhunter/metrics.py)
+    with_email = metrics.address_counts_by_company(session)
+    refs = guardrails.referrer_counts(session, proved_only=True)
     counts = {f: 0 for f in FIELDS}
     for c in rows:
         r, re_ = refs.get(c.id, (0, 0))
@@ -128,7 +131,10 @@ def fill_rates(session) -> dict:
         counts["people_with_email"] += with_email.get(c.id, 0) > 0
         counts["referrers_3"] += r >= guardrails.REFERRERS_WANTED
         counts["referrer_with_email"] += re_ >= 1
-        counts["complete"] += (c.completeness or 0) >= 100
+        # review issue 9: "complete" is the complete bar, the number the Dashboard and Companies show;
+        # every one of the 13 fields filled is a different thing, and is named so
+        counts["complete"] += bool(c.complete) and metrics.is_tracked(c)
+        counts["all_fields"] += (c.completeness or 0) >= 100
     avg = round(sum((c.completeness or 0) for c in rows) / n, 1)
     return {"companies": len(rows), "avg_completeness": avg, "counts": counts,
             "rates": {f: round(v / n, 4) for f, v in counts.items()}}

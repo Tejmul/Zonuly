@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
 
 from jobhunter import access, api, referrals, tick
-from jobhunter.db import Company, Contact, utcnow
+from jobhunter.db import Company, Contact, EmailCheck, utcnow
 
 
 @pytest.fixture()
@@ -28,7 +28,7 @@ def engine(tmp_path, monkeypatch):
 
 def _ready(cid: int, n: int, *, email: bool = True, source: str = "linkedin-public",
            aff_source: str = "linkedin-headline", start: int = 0) -> list[Contact]:
-    return [Contact(company_id=cid, name=f"Priya Sharma{'abcdefghij'[start + i]}",
+    return [Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=cid, name=f"Priya Sharma{'abcdefghij'[start + i]}",
                     email=f"p{start + i}@c{cid}.com" if email else None, source=source,
                     affiliation="likely-current", affiliation_source=aff_source,
                     affiliation_evidence="public LinkedIn headline: SDE II at Acme",
@@ -188,6 +188,11 @@ def test_lead_channel(source, aff, want):
 def test_leads_api_filters_by_source_and_city_and_paginates(engine):
     ids = _world(engine)
     with Session(engine) as s:
+        # two of the Hyderabad referrers' addresses passed a mail-server check: only those count as
+        # "with an address" (jobhunter/metrics.py, 2026-12-05) — the rest are unproved hints
+        for i in range(2):
+            s.add(EmailCheck(address=f"p{i}@c{ids['hyd']}.com", verdict="safe", source="reacher"))
+        s.commit()
         for p in _ready(ids["hyd"], 2, source="github", aff_source="org-member"):
             s.add(p)
         for p in _ready(ids["remote"], 1, source="site", aff_source="team-page", email=False):
@@ -198,8 +203,9 @@ def test_leads_api_filters_by_source_and_city_and_paginates(engine):
     client = TestClient(api.app)
     r = client.get("/api/leads").json()
     # ready only: done 3 + blr 2 + hyd 2 + remote 1; Bengaluru first
-    assert r["total"] == 8 and r["counts"] == {"total": 8, "linkedin": 5, "with_email": 7,
+    assert r["total"] == 8 and r["counts"] == {"total": 8, "linkedin": 5, "with_email": 2, "people_with_address": 2,
                                                "by_source": {"linkedin": 5, "github": 2, "team": 1, "talks": 0, "web": 0}}
+    assert all(i["email"] in (None, f"p0@c{ids['hyd']}.com", f"p1@c{ids['hyd']}.com") for i in r["items"])  # never an unproved one
     assert [i["bucket"] for i in r["items"]] == ["Bengaluru"] * 5 + ["Hyderabad"] * 2 + ["Remote"]
     li = client.get("/api/leads", params={"source": "linkedin"}).json()
     assert li["total"] == 5 and all(i["channel"] == "linkedin" and i["linkedin"].startswith("https://www.linkedin.com/in/")

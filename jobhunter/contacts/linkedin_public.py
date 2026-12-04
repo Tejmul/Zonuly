@@ -267,12 +267,10 @@ def _save(company_id: int, people: list[dict], via: str) -> int:
     """Store found profiles as contacts, resolving each address from the company's
     pattern when it is known — MX-checked, labelled guessed, never verified."""
     from jobhunter import guardrails
-    from jobhunter.contacts import patterns, roles as roleclass, verify
+    from jobhunter.contacts import roles as roleclass
 
     with get_session() as session:
         c = session.get(Company, company_id)
-        # only a pattern the company's own addresses confirm (contacts/addresses.py)
-        domain, pattern = c.domain, patterns.confirmed(c)
         rows = session.exec(select(Contact).where(Contact.company_id == company_id)).all()
         existing = {(k.name or "").lower() for k in rows}
         by_name = {(k.name or "").lower(): k for k in rows}
@@ -305,15 +303,9 @@ def _save(company_id: int, people: list[dict], via: str) -> int:
                 email, confidence = own, own_conf
                 taken.add(own)
                 _prove(session, own, p.get("email_status"))
-            elif False:   # 2026-10-30: no pattern guesses — only an address the person or a check proved
-                cands = patterns.candidates(p["name"], domain, pattern)
-                if cands:
-                    got, v = verify.best_candidate([x for x in cands if x.lower() not in taken])
-                    if got:
-                        email, confidence = got, (v.confidence if v else "pattern-guessed")
-                        taken.add(got.lower())
+            # (removed 2026-12-05) no pattern guess: only an address the person or a check proved
             g = guardrails.vet_contact(session, company=c, name=p["name"], email_addr=email,
-                                       source="pattern" if email and email != own else "linkedin-public",
+                                       source="linkedin-public",
                                        channel=f"linkedin:{via}",
                                        url=p["url"], name_source="linkedin",
                                        linkedin_headline=p.get("headline") or p["role"], smtp=confidence)

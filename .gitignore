@@ -65,3 +65,6 @@ data/paperclip.json
 
 # private interview notes, never pushed
 /interview-prep/
+
+# 2026-12-05: reports that list people and addresses (scripts/sent_emails.py) — never committed
+data/reports/

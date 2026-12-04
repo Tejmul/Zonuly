@@ -51,6 +51,10 @@ type Row = {
     best: { name: string | null; role_class: string | null; label: string | null; email: string | null; confidence: string | null } | null;
   };
   ready: boolean;
+  // 2026-12-05 issue 7: the best fresher engineering role and the rank it gives (priority × its score)
+  best_role?: { title: string | null; score: number } | null;
+  eligible_roles?: number;
+  rank_score?: number;
   complete?: boolean;
   missing?: string[];
 };
@@ -68,7 +72,7 @@ const MISSING_LABEL: Record<string, string> = {
 /* Four views. The meaning is printed under the control, so the difference between them
    is never a guess. */
 const VIEWS = [
-  { key: "ready", label: "Ready to ask", meaning: "Hiring is proven on their own site and there is a person with a usable address." },
+  { key: "ready", label: "Ready to ask", meaning: "Hiring is proven on their own site, a fresher engineering role is open, and there is a person with a usable address." },
   { key: "targets", label: "Worth chasing", meaning: "Graded tier 1, tier 2 or prospect — pays enough, or hiring is proven and pay is unknown." },
   { key: "anywhere", label: "Hire from anywhere", meaning: "At least one posting says work from any country — the remote-from-India path." },
   // Every India company from every source. Deliberately NOT the ★ list: that one is
@@ -294,6 +298,9 @@ function Companies() {
                           <span className="truncate text-[13px] font-medium">{c.name}</span>
                           {c.list_key && <span className="chip" title="On the ★ India list">★</span>}
                           {c.ready && <span className="chip chip-solid">ready</span>}
+                          {c.best_role
+                            ? <span className="chip tnum" title={`Best fresher engineering role: ${c.best_role.title ?? ""} — ${c.best_role.score}/100. Ranked by priority × this score.`}>role {c.best_role.score}</span>
+                            : <span className="chip text-ink-3" title="No fresher engineering role open — cannot be ready to ask, ranks last">no fresher eng role</span>}
                           {c.trust === "bare" && <span className="chip">name only</span>}
                           {c.pay_bar?.state === "unknown" && (
                             <span className="chip" title="No stated full-time figure yet — kept; hidden only if a posting or the list says under ₹20L">pay unknown</span>

@@ -182,42 +182,9 @@ def plan_company(session, company: Company, *, check_mx: bool = True) -> Plan:
                else f"does not follow the confirmed pattern {pat}")
         plan.retract.append((p.id, p.email, why))
         taken.discard(p.email.lower())
-    if not pat or not company.domain:
-        return plan
-    # 2026-10-23, Tejmul: "don't [make] the company emails unless you don't find any mail" — a
-    # guessed company address is the last resort (Sarvam: 23 of 24 guessed, 3 bounced, 9 blocked).
-    # When someone ready to refer already has a real address (published or verified), guess none.
-    real = [p for p in rows if p.email and not _pattern_made(p) and not p.do_not_contact and guardrails.is_ready(p)]
-    if real:
-        plan.skipped["real_address_held"] = len(real)
-        return plan
-    for p in rows:
-        if p.email and not any(r[0] == p.id for r in plan.retract):
-            continue
-        if not guardrails.is_ready(p):
-            continue
-        if not patterns.patternable(p.name) or not guardrails.person_name(p.name):
-            plan.skipped["name"] = plan.skipped.get("name", 0) + 1
-            continue
-        addr = patterns.render(pat, *patterns.normalize_name(p.name), company.domain)
-        if any(r[0] == p.id and r[1].lower() == addr for r in plan.retract):
-            continue
-        if not guardrails.email(addr, domain=company.domain):
-            plan.skipped["refused"] = plan.skipped.get("refused", 0) + 1
-            continue
-        if addr in taken:
-            plan.skipped["taken"] = plan.skipped.get("taken", 0) + 1
-            continue
-        if addr in dead:
-            plan.skipped["bounced"] = plan.skipped.get("bounced", 0) + 1
-            continue
-        taken.add(addr)
-        plan.add.append((p.id, addr))
-    if plan.add and check_mx:
-        plan.mx_ok = bool(verify.mx_hosts(company.domain.lower()))
-        if not plan.mx_ok:
-            plan.skipped["no_mx"] = len(plan.add)
-            plan.add = []
+    # 2026-12-05: nothing is rendered from the pattern any more — not even for a ready referrer with
+    # no address. `plan.add` stays empty; the pattern is learned only to retract what an older run
+    # made. An address reaches a contact only when it was found and proved (email_proof.derive).
     return plan
 
 
@@ -235,15 +202,6 @@ def apply_plan(session, company: Company, plan: Plan) -> dict:
         p.research_notes = f"{p.research_notes or ''}\naddress retracted: {why}".strip()[:2000]
         session.add(p)
         out["retracted"] += 1
-    v = plan.verdict
-    ev = (f"{v.get('pattern')} — {v.get('agree')} of {v.get('matched')} agree "
-          f"({', '.join((v.get('examples') or [])[:3])})" + (f"; stated at {v['stated']}" if v.get("stated") else ""))
-    for cid, addr in plan.add:
-        p = session.get(Contact, cid)
-        if p is None:
-            continue
-        if guardrails.set_pattern_address(session, p, company, addr, evidence=ev, mx_ok=bool(plan.mx_ok)):
-            out["added"] += 1
     return out
 
 

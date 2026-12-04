@@ -176,7 +176,7 @@ import os
 import threading
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
 import yaml
@@ -413,7 +413,7 @@ def _contact_dict(c: Contact, company_name: str | None = None) -> dict:
         "company_name": company_name,
         "name": c.name,
         "role": c.role,
-        "email": c.email or c.email_unverified,   # shown as before; only a proved one is mailed
+        "email": c.email or None,   # only a proved address is ever shown (metrics.shown_address)
         "github": c.github,
         "linkedin": c.linkedin,
         "x_handle": c.x_handle,
@@ -556,7 +556,44 @@ def health() -> dict:
         "scheduler": part(scheduler.status),
         "access": access.status(),
         "snapshot": _snapshot_status(),
+        "freshness": part(freshness),
+        "review_mode": part(lambda: __import__("jobhunter.outreach.review_mode", fromlist=["describe"]).describe()),
     }
+
+
+#: Older than this, every page says the pipeline has stopped (review issue 11, 2026-12-05).
+STALE_HOURS = 24
+
+
+# ZONULY ▸ monitoring ▸ api · fastapi controllers ▸ api.freshness(): When the data last moved: the last scrape and the last audit, and whether either is older than a day.
+def freshness(now: datetime | None = None) -> dict:
+    """When the data last moved (review issue 11, 2026-12-05): the newest scraped role and the
+    last hourly audit. `stale` when either is older than STALE_HOURS or missing — every page then
+    shows "Pipeline stopped. Last data: <date>". On the public site this is the snapshot's own
+    date, since the snapshot is what it serves."""
+    from jobhunter import audit
+
+    now = now or datetime.utcnow()
+    with get_session() as session:
+        last_scrape = session.exec(select(func.max(Job.scraped_at))).one()
+    if isinstance(last_scrape, str):
+        last_scrape = datetime.fromisoformat(last_scrape)
+    at = ((audit.latest() or {}).get("last") or {}).get("at")
+    last_audit = None
+    if at:
+        try:
+            t = datetime.fromisoformat(at)
+            last_audit = (t.astimezone(timezone.utc).replace(tzinfo=None) if t.tzinfo else t)
+        except ValueError:
+            last_audit = None
+    ages = {k: (round((now - v).total_seconds() / 3600, 1) if v else None)
+            for k, v in (("scrape", last_scrape), ("audit", last_audit))}
+    stale = any(a is None or a > STALE_HOURS for a in ages.values())
+    newest = max([v for v in (last_scrape, last_audit) if v], default=None)
+    return {"last_scrape": last_scrape.isoformat() + "Z" if last_scrape else None,
+            "last_audit": last_audit.isoformat() + "Z" if last_audit else None,
+            "last_data": newest.isoformat() + "Z" if newest else None,
+            "hours": ages, "stale": stale, "threshold_hours": STALE_HOURS}
 
 
 # ZONULY ▸ deployment · snapshot ▸ api · fastapi controllers ▸ api._snapshot_status(): Return the snapshot status, or an error dict when it cannot be read.
@@ -605,22 +642,18 @@ def overview() -> dict:
         new_this_week = session.exec(
             select(func.count()).select_from(Job).where(col(Job.scraped_at) >= week_ago)
         ).one()
-        companies_all = session.exec(select(func.count()).select_from(Company)).one()
-        # the count the dashboard shows is complete companies (guardrails.complete_bar)
-        # same visibility as the Companies page and /api/companies/filling: active, not
-        # overrated or a reject — unless a hand-picked list names it
-        visible = col(Company.status).is_(None) & (
-            col(Company.list_key).is_not(None)
-            | ((col(Company.overrated).is_(None) | (Company.overrated == False))  # noqa: E712
-               & (col(Company.tier).is_(None) | (Company.tier != "reject"))))
-        companies = session.exec(select(func.count()).select_from(Company).where(
-            visible, Company.complete == True)).one()  # noqa: E712
-        filling_n = session.exec(select(func.count()).select_from(Company).where(
-            visible, (col(Company.complete).is_(None)) | (Company.complete == False))).one()  # noqa: E712
-        contacts = session.exec(select(func.count()).select_from(Contact)).one()
-        verified = session.exec(
-            select(func.count()).select_from(Contact).where(Contact.confidence == "verified")
-        ).one()
+        # review issue 9: every count from jobhunter/metrics.py, never a query of its own
+        from jobhunter import metrics
+
+        companies_all = metrics.companies_scraped_all(session)
+        companies = metrics.companies_complete(session)
+        filling_n = metrics.companies_being_filled(session)
+        tracked_n = metrics.companies_tracked(session)
+        ready_n = metrics.ready_referrers(session)
+        contacts = metrics.people_total(session)
+        # "verified" = a proved, mailable address — the same number as leads.with_email below
+        # (it read Contact.confidence == "verified" before 2026-12-05: 7,270, an old label)
+        verified = metrics.people_with_address(session)
         top = session.exec(
             select(Job).where(Job.status == "high_match").order_by(col(Job.match_score).desc()).limit(8)
         ).all()
@@ -702,12 +735,14 @@ def overview() -> dict:
         }
         # leads are people (MOTIV: the referrer, not the company): who they are, how we
         # found them, and how many companies now have someone to ask
-        has_email = (col(Contact.email).is_not(None) & (col(Contact.email) != "")) | col(Contact.email_unverified).is_not(None)
+        # one definition for every page (jobhunter/metrics.py): a proved, mailable address
+        from jobhunter import metrics
+
         leads = {
-            "with_email": session.exec(select(func.count()).select_from(Contact).where(has_email)).one(),
-            "companies_with_lead": session.exec(
-                select(func.count(func.distinct(Contact.company_id))).select_from(Contact).where(has_email)
-            ).one(),
+            "people_total": metrics.people_total(session),
+            "ready_referrers": ready_n,
+            "with_email": metrics.people_with_address(session),
+            "companies_with_lead": metrics.companies_with_address(session),
             "by_role": {
                 (k or "unclassified"): v
                 for k, v in session.exec(select(Contact.role_class, func.count()).group_by(Contact.role_class)).all()
@@ -718,7 +753,7 @@ def overview() -> dict:
         latest = session.exec(
             select(Job, Company)
             .join(Company, Company.id == Job.company_id)
-            .where(Job.is_senior == False, Company.hiring_status == "verified")  # noqa: E712
+            .where(Job.fresher == "fresher", Company.hiring_status == "verified")
             .order_by(col(Job.scraped_at).desc())
             .limit(10)
         ).all()
@@ -741,7 +776,8 @@ def overview() -> dict:
         "companies": companies,
         "companies_all": companies_all,
         "companies_filling": filling_n,
-        "contacts": {"total": contacts, "verified": verified, "by_confidence": by_confidence,
+        "companies_tracked": tracked_n,
+        "contacts": {"total": contacts, "ready": ready_n, "verified": verified, "by_confidence": by_confidence,
                      "by_affiliation": by_affiliation},
         "top_matches": [_job_dict(j) for j in top],
         "recent_replies": reply_rows,
@@ -1477,12 +1513,14 @@ def lists_index() -> list[dict]:
 
 # ZONULY ▸ api route GET /api/lists/{key} ▸ api · fastapi controllers ▸ api.list_rows(): One list, in its own order: the list's claims next to what the pipeline found.
 @app.get("/api/lists/{key}")
-def list_rows(key: str) -> dict:
-    """One list, in its own order: the list's claims next to what the pipeline found."""
+def list_rows(key: str, page: int = Query(1, ge=1), per: int = Query(50, ge=10, le=200), q: str = "",
+              city: str = "all", pay: str = Query("all", pattern="^(all|pays20|unproved)$")) -> dict:
+    """One list, in its own order: the hand-picked rows numbered 1..N, then the other companies in
+    its cities, filtered and paged (review issue 10)."""
     from jobhunter import lists
 
     try:
-        return lists.rows(key)
+        return lists.rows(key, page=page, per=per, q=q, city=city, pay=pay)
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
 
@@ -1549,6 +1587,8 @@ def company_detail(company_id: int) -> dict:
         raise HTTPException(status_code=404, detail=out["error"])
     out["best_role"] = _best_role(company_id)
     out["outreach"] = _company_outreach(company_id)
+    # review issue 8: people's addresses masked on a public instance (snapshot stand-ins)
+    out["people"] = [access.redact_contact(p) for p in out.get("people") or []]
     return out
 
 
@@ -1697,7 +1737,7 @@ def list_leads(
         raise HTTPException(422, f"city must be all or one of {', '.join(_LEAD_CITIES)}")
     with get_session() as session:
         companies = {c.id: c for c in session.exec(select(Company).where(col(Company.status).is_(None))).all()}
-        stmt = select(Contact)
+        stmt = select(Contact).where(col(Contact.quarantined).is_not(True))   # issue 3: headings are not people
         if who == "ready":
             stmt = stmt.where(col(Contact.affiliation).in_(guardrails.READY))
         if company_id:
@@ -1710,10 +1750,16 @@ def list_leads(
         if city != "all" and b != _LEAD_CITIES[city]:
             continue
         scoped.append((p, b, referrals.lead_channel(p.source, p.affiliation_source)))
+    from jobhunter import metrics
+
+    with get_session() as session:
+        everyone_with_address = metrics.people_with_address(session)
     counts = {"total": len(scoped), "linkedin": sum(1 for _, _, ch in scoped if ch == "linkedin"),
-              "with_email": sum(1 for p, _, _ in scoped if p.email or p.email_unverified),
+              # in this view, and everywhere: the same definition the Dashboard and Scraping health use
+              "with_email": sum(1 for p, _, _ in scoped if metrics.has_address(p)),
+              "people_with_address": everyone_with_address,
               "by_source": {k: sum(1 for _, _, ch in scoped if ch == k) for k in _LEAD_SOURCES}}
-    picked = [x for x in scoped if (source == "all" or x[2] == source) and (not with_email or x[0].email or x[0].email_unverified)]
+    picked = [x for x in scoped if (source == "all" or x[2] == source) and (not with_email or metrics.has_address(x[0]))]
     aff = {"verified-current": 0, "likely-current": 1, "unconfirmed": 2, "generic": 3}
     # Bengaluru first, then Hyderabad, India, remote; the newest first inside a city
     picked.sort(key=lambda x: (9 if x[1] is None else x[1], aff.get(x[0].affiliation or "", 4),
@@ -1787,9 +1833,34 @@ def audit_report() -> dict:
     channel health, stall alerts) and the rolling 48-hour history. Read-only."""
     from jobhunter import audit
 
+    from jobhunter import metrics
+
     out = audit.latest()
     out["agent"] = {"label": audit.LABEL, "every_minutes": audit.INTERVAL_S // 60}
+    # live, not from the last hourly report: the same number the Dashboard and Leads show
+    with get_session() as session:
+        out["addresses"] = {"people_with_address": metrics.people_with_address(session),
+                            "companies_with_address": metrics.companies_with_address(session),
+                            "people_total": metrics.people_total(session),
+                            "ready_referrers": metrics.ready_referrers(session),
+                            "companies_complete": metrics.companies_complete(session),
+                            "companies_tracked": metrics.companies_tracked(session)}
     return out
+
+
+# ZONULY ▸ api route GET /api/metrics · monitoring ▸ api · fastapi controllers ▸ api.metrics_all(): Every named metric, with its definition (jobhunter/metrics.py).
+@app.get("/api/metrics")
+def metrics_all() -> dict:
+    """Every named metric and its one-line definition (review issue 9, 2026-12-05)."""
+    from jobhunter import metrics
+
+    with get_session() as session:
+        values = metrics.all_metrics(session)
+    def first_paragraph(doc: str | None) -> str:
+        return " ".join((doc or "").strip().split("\n\n")[0].split())
+
+    return {"metrics": {k: {"value": v, "definition": first_paragraph(getattr(metrics, k).__doc__)}
+                        for k, v in values.items()}}
 
 
 # ---------------------------------------------------------------- review queue & emails
@@ -1898,7 +1969,7 @@ def approve_email(email_id: int, payload: ApproveIn | None = None) -> dict:
     from jobhunter.outreach import sender
 
     payload = payload or ApproveIn()
-    result = sender.approve(email_id, subject=payload.subject, body=payload.body)
+    result = sender.approve(email_id, subject=payload.subject, body=payload.body, by="human")   # your click (issue 12)
     if "error" in result:
         raise HTTPException(400, result["error"])
     return result

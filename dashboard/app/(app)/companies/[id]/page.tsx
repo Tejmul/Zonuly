@@ -27,6 +27,7 @@ type Job = {
   id: number; title: string; location: string | null; remote: boolean; url: string; source: string;
   score: number | null; salary_min_lpa: number | null; salary_max_lpa: number | null;
   is_internship: boolean; stipend_inr_month: number | null; is_senior: boolean; remote_anywhere: boolean;
+  fresher?: "fresher" | "not_fresher" | "unknown"; fresher_why?: string | null; pay_label?: string | null;
   posted_at: string | null;
 };
 type Person = {
@@ -160,8 +161,10 @@ export default function CompanyPage() {
   const fund = fundingOf({ funding: data.funding, funding_round_label: data.funding_round_label, valuation_usd_m: data.valuation_usd_m });
   const fundWhen = roundWhen(fund.announced);
 
-  const fresher = data.jobs.filter((j) => !j.is_senior);
-  const senior = data.jobs.filter((j) => j.is_senior);
+  // 2026-12-05 issue 1: fresher means the posting says so (jobhunter/fresher.py), not "title not senior"
+  const fresher = data.jobs.filter((j) => j.fresher === "fresher");
+  const unknownLevel = data.jobs.filter((j) => (j.fresher ?? "unknown") === "unknown");
+  const notFresher = data.jobs.filter((j) => j.fresher === "not_fresher");
   const leads = data.people.filter((p) => p.reachable);
   const others = data.people.filter((p) => !p.reachable);
   // the tech team first (referral rank), then everyone else with a public profile
@@ -202,7 +205,9 @@ export default function CompanyPage() {
         {/* The money, at a glance — the full evidence is in the last section. */}
         <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
           <Fact label="Last round">{fund.stage ?? <span className="text-ink-3">—</span>}</Fact>
-          <Fact label="Raised">{money(fund.amountUsdM) ?? <span className="text-ink-3">—</span>}</Fact>
+          <Fact label="Raised">{money(fund.amountUsdM)
+            ?? (money(fund.totalUsdM) ? <span title="the round amount is not stated; this is the total raised across all rounds">{money(fund.totalUsdM)} total</span> : null)
+            ?? <span className="text-ink-3">—</span>}</Fact>
           <Fact label="Announced">
             {fundWhen ? (
               <span className={fundWhen.recent ? "" : "text-ink-2"}>
@@ -341,25 +346,29 @@ export default function CompanyPage() {
 
       {/* ---------------------------------------------------------- 3. the roles */}
       <Section
-        title={`Roles (${fresher.length} fresher · ${senior.length} senior)`}
-        sub="Fresher roles first. Senior titles are kept so you can see they are hiring, not to apply to."
+        title={`Roles (${fresher.length} fresher · ${unknownLevel.length} level not stated · ${notFresher.length} not fresher)`}
+        sub="Fresher only when the posting says so: 0–1 years, new grad, intern, junior. Not-fresher roles are kept so you can see they are hiring, not to apply to."
       >
         {data.jobs.length === 0 ? (
           <p className="text-[13px] text-ink-3">None scraped yet.</p>
         ) : (
           <ul className="divide-y divide-line">
-            {[...fresher, ...senior].slice(0, 20).map((j) => (
+            {[...fresher, ...unknownLevel, ...notFresher].slice(0, 20).map((j) => (
               <li key={j.id} className="flex items-center gap-3 py-2.5">
-                <a href={j.url} target="_blank" rel="noreferrer" className={`truncate text-[13px] hover:underline ${j.is_senior ? "text-ink-3" : ""}`}>
+                <a href={j.url} target="_blank" rel="noreferrer" className={`truncate text-[13px] hover:underline ${j.fresher === "not_fresher" ? "text-ink-3" : ""}`}
+                  title={j.fresher_why ?? undefined}>
                   {j.title}
                 </a>
                 {j.remote_anywhere && <span className="chip shrink-0">from anywhere</span>}
                 {j.is_internship && <span className="chip shrink-0">intern</span>}
-                {j.is_senior && <span className="chip shrink-0">senior</span>}
-                <span className="ml-auto shrink-0 text-[12px] text-ink-3">{j.location ?? (j.remote ? "Remote" : "—")}</span>
-                {j.salary_min_lpa != null && (
-                  <span className="tnum shrink-0 text-[12px] text-ink-2">₹{Math.round(j.salary_min_lpa)}{j.salary_max_lpa ? `–${Math.round(j.salary_max_lpa)}` : ""}L</span>
+                {j.fresher === "fresher" && <span className="chip shrink-0" title={j.fresher_why ?? undefined}>fresher</span>}
+                {j.fresher === "not_fresher" && (
+                  <span className="chip shrink-0" title={j.fresher_why ?? undefined}>
+                    {j.is_senior ? "senior" : (j.fresher_why ?? "not fresher").split(" — ")[0].replace(" and no new-grad statement", "")}
+                  </span>
                 )}
+                <span className="ml-auto shrink-0 text-[12px] text-ink-3">{j.location ?? (j.remote ? "Remote" : "—")}</span>
+                {j.pay_label && <span className="tnum shrink-0 text-[12px] text-ink-2">{j.pay_label}</span>}
                 {j.score != null && <span className="tnum shrink-0 text-[12px] text-ink-2">{j.score}</span>}
               </li>
             ))}

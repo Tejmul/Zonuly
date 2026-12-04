@@ -11,7 +11,6 @@
 #   render()              — Fill an address pattern ({first}, {last}, {f}, {l}) with a name and domain.
 #   infer_pattern()       — Given a real address and the person's name, work out the company's pattern.
 #   learn_from_contacts() — Vote on the pattern across every known (name, email) pair at this domain.
-#   candidates()          — Candidate addresses for a person, best guess first.
 #   class PatternVerdict
 #   infer_all()           — Every pattern that renders this address from this name (usually one).
 #   stated_pattern()      — 'firstname.lastname@acme.com' on a page → '{first}.{last}'. None when it is not a
@@ -120,27 +119,8 @@ def learn_from_contacts(people: list[dict], domain: str) -> str | None:
     return best[0]
 
 
-# ZONULY ▸ people search · referrers ▸ people · contact discovery · email proof ▸ patterns.candidates(): Candidate addresses for a person, best guess first.
-def candidates(name: str, domain: str, pattern: str | None = None, *, limit: int = 4) -> list[str]:
-    """Candidate addresses for a person, best guess first."""
-    parsed = normalize_name(name)
-    if not parsed or not domain:
-        return []
-    first, last = parsed
-
-    if pattern:
-        # a known pattern is worth far more than a spread of guesses
-        return [render(pattern, first, last, domain)]
-
-    out: list[str] = []
-    for pat in COMMON_PATTERNS:
-        addr = render(pat, first, last, domain)
-        if addr not in out:
-            out.append(addr)
-        if len(out) >= limit:
-            break
-    return out
-
+# candidates() — "candidate addresses for a person, best guess first" — was removed 2026-12-05:
+# nothing in ZoNuLy builds an address from a name any more (jobhunter/email_proof.py).
 
 # ------------------------------------------------------------------ learning with evidence
 #

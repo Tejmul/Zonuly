@@ -269,6 +269,12 @@ def run(limit: int = 200, *, now: datetime | None = None) -> dict:
                 s.commit()
             out["rejected"].append({"email_id": eid, "why": why})
         else:
+            from jobhunter.outreach import review_mode
+
+            if review_mode.is_manual():
+                # review issue 12: in manual mode the rules may reject, never approve
+                out["waiting"].append({"email_id": eid, "why": "review mode is manual: waiting for your Approve"})
+                continue
             r = sender.approve(eid)
             if r.get("error"):
                 out["waiting"].append({"email_id": eid, "why": r["error"]})

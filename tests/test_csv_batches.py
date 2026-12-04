@@ -55,20 +55,20 @@ def _fixture(engine):
                   source="careers", location="Hyderabad", match_score=70))
         s.add(Job(id=3, company_id=3, company_name="Pico", title="SDE I", url="https://pico.in/j/3",
                   source="careers", location="Bengaluru", match_score=75))
-        s.add(Contact(id=1, company_id=1, name="Asha Rao", source="github", email="real1@acme.in",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", id=1, company_id=1, name="Asha Rao", source="github", email="real1@acme.in",
                       email_status="real", referral_rank=1))
-        s.add(Contact(id=2, company_id=2, name="Ravi Kumar", source="github", email="real2@zeta.in",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", id=2, company_id=2, name="Ravi Kumar", source="github", email="real2@zeta.in",
                       email_status="real", referral_rank=1))
         # proved safe, but labelled not-a-person (a shared inbox) — not a batch address
-        s.add(Contact(id=3, company_id=1, name="Nita Shah", source="github", email="safe-not-real@acme.in",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", id=3, company_id=1, name="Nita Shah", source="github", email="safe-not-real@acme.in",
                       email_status="fake:inbox", referral_rank=1))
         # found on a page, never proved — the hook keeps it in email_unverified
-        s.add(Contact(id=4, company_id=1, name="Dev Menon", source="site", email="hint@acme.in",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", id=4, company_id=1, name="Dev Menon", source="site", email="hint@acme.in",
                       referral_rank=1))
-        s.add(Contact(id=5, company_id=1, name="Mira Iyer", source="github", email="mailed@acme.in",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", id=5, company_id=1, name="Mira Iyer", source="github", email="mailed@acme.in",
                       email_status="real", referral_rank=1))
         s.commit()
-        s.add(Contact(id=6, company_id=3, name="Kiran Das", source="github", email="real3@pico.in",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", id=6, company_id=3, name="Kiran Das", source="github", email="real3@pico.in",
                       email_status="real", referral_rank=1))
         s.add(Email(contact_id=5, company_id=1, to_email="mailed@acme.in", subject="x", body="y",
                     status="sent", sent_at=utcnow()))
@@ -192,9 +192,9 @@ def test_batch_refuses_unproved_addresses_outright(monkeypatch, tmp_path, capsys
 def test_proved_real_is_the_only_gate_a_batch_address_passes():
     for status in (None, "", "fake:not-proved", "fake:invalid", "fake:risky", "fake:unknown",
                    "bounced", "opted_out", "check:ok", "verified", "REAL"):
-        assert not handoff.proved_real(Contact(company_id=1, source="x", email="a@b.in", email_status=status))
-    assert not handoff.proved_real(Contact(company_id=1, source="x", email=None, email_status="real"))
-    assert handoff.proved_real(Contact(company_id=1, source="x", email="a@b.in", email_status="real"))
+        assert not handoff.proved_real(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=1, source="x", email="a@b.in", email_status=status))
+    assert not handoff.proved_real(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=1, source="x", email=None, email_status="real"))
+    assert handoff.proved_real(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=1, source="x", email="a@b.in", email_status="real"))
 
 
 def test_next_number_never_overwrites_a_file_he_may_still_be_mailing(monkeypatch, tmp_path):

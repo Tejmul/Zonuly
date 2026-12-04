@@ -11,7 +11,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { useGSAP } from "@gsap/react";
 import { ArrowRight, ChevronRight, Loader2, Search, UserSearch } from "lucide-react";
 import { api, useApi, useTaskWatcher } from "@/lib/api";
@@ -26,6 +26,9 @@ type Row = {
   id: number; rank: number | null; name: string; city: string | null; what: string | null;
   // true for the list file's own rows; the rest are the cities' companies that clear the guardrails
   listed?: boolean;
+  // 2026-12-05 issue 10: the hand-picked row's number, 1..N with no gaps, and why it is not
+  // chased when it is filtered (it keeps its place instead of moving or vanishing)
+  n?: number; filtered_reason?: string | null;
   website: string | null; careers_url: string | null; website_note: string | null;
   stage: string | null; funding: string | null; size: string | null;
   ctc: string | null; ctc_kind: "indicative" | "reported" | "unknown" | null; category: string | null;
@@ -58,6 +61,11 @@ type Row = {
 type Payload = {
   key: string; name: string; title: string | null; description: string; source: string | null;
   companies: Row[];
+  // 2026-12-05 issue 10: the hand-picked rows, then the cities' other companies one page at a time
+  listed?: Row[];
+  more?: Row[];
+  more_page?: { page: number; per: number; pages: number; total: number; total_unfiltered: number };
+  below_bar_total?: number;
   // rows under the India ₹20L floor: hidden from the list itself, shown collapsed below it
   below_bar?: Row[];
   pay_floor_lpa?: number;
@@ -84,35 +92,39 @@ const SOURCE: Record<string, string> = {
 export default function ListPage() {
   const { key } = useParams<{ key: string }>();
   const root = useRef<HTMLDivElement>(null);
-  const { data, error, status, reload } = useApi<Payload>(`/api/lists/${key}`);
-  const { tasks, watch, dismiss } = useTaskWatcher();
   const [q, setQ] = useState("");
   const [city, setCity] = useState<City | "all">("all");
   const [pay, setPay] = useState<"all" | "pays20" | "unproved">("all");
+  const [page, setPage] = useState(1);
+  // the cities' other companies are filtered and paged by the server (issue 10): 50 rows, not 2,000
+  const qq = useDeferredValue(q.trim());
+  const params = new URLSearchParams({ page: String(page), per: "50", q: qq, city: city === "all" ? "all" : city, pay });
+  const { data, error, status, reload } = useApi<Payload>(`/api/lists/${key}?${params}`);
+  const { tasks, watch, dismiss } = useTaskWatcher();
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState<Set<number | "all">>(new Set());
 
-  const counts = useMemo(() => cityCounts(data?.companies ?? [], (c) => c.city), [data]);
+  const listedAll = useMemo(() => data?.listed ?? (data?.companies ?? []).filter((c) => c.listed), [data]);
+  const counts = useMemo(() => cityCounts(listedAll, (c) => c.city), [listedAll]);
   const rows = useMemo(() => {
-    if (!data) return [];
     const needle = q.trim().toLowerCase();
-    return data.companies.filter((c) => {
+    return listedAll.filter((c) => {
       if (!inCity(c.city, city)) return false;
       if (pay !== "all" && (c.pay_group ?? "unproved") !== pay) return false;
       if (needle && !`${c.name} ${c.what ?? ""}`.toLowerCase().includes(needle)) return false;
       return true;
     });
-  }, [data, q, city, pay]);
+  }, [listedAll, q, city, pay]);
 
-  // the two sides of the ₹20 LPA bar, counted over the whole list, not the current filter
+  // the two sides of the ₹20 LPA bar, counted over the hand-picked list, not the current filter
   const payCounts = useMemo(() => {
-    const all = data?.companies ?? [];
+    const all = listedAll;
     return {
       all: all.length,
       pays20: all.filter((c) => c.pay_group === "pays20").length,
       unproved: all.filter((c) => (c.pay_group ?? "unproved") === "unproved").length,
     };
-  }, [data]);
+  }, [listedAll]);
 
   useGSAP(() => { if (data) rise("[data-row]", { stagger: 0.012, y: 6 }); },
     { scope: root, dependencies: [!!data] });
@@ -158,16 +170,18 @@ export default function ListPage() {
     with_people: 0, reachable: 0, ready: 0, by_city: {},
   };
 
-  // every row in one table, complete first (2026-10-19: nothing hidden behind a fold);
-  // an incomplete row says what it is still missing on its own line
-  const shown = [...rows.filter((c) => c.complete !== false), ...rows.filter((c) => c.complete === false)];
-  const listed = s.listed ?? s.companies;
-  const renderRow = (c: Row) => {
+  // issue 10: the hand-picked rows in file order, numbered 1..N with no gaps; an incomplete or
+  // filtered row says so on its own line and keeps its number
+  const shown = rows;
+  const listed = listedAll.length;
+  const more = data.more ?? [];
+  const mp = data.more_page;
+  const renderRow = (c: Row, num?: number) => {
     const isOpen = open === c.id;
     return (
       <li key={c.id} data-row>
         <div className={`${COLS} px-4 py-2.5 transition-colors hover:bg-surface-2`}>
-          <span className="tnum text-right text-[11px] text-ink-3" title={c.listed ? "On the list file" : undefined}>{c.rank ?? ""}</span>
+          <span className="tnum text-right text-[11px] text-ink-3" title={c.listed ? "On the list file" : undefined}>{num ?? c.n ?? ""}</span>
           <button onClick={() => setOpen(isOpen ? null : c.id)} aria-expanded={isOpen} aria-label="Details" className="cursor-pointer">
             <ChevronRight size={13} className={`text-ink-3 transition-transform duration-200 ${isOpen ? "rotate-90" : ""}`} />
           </button>
@@ -185,6 +199,11 @@ export default function ListPage() {
               )}
             </span>
             <span className="block truncate text-[11.5px] text-ink-3">{c.what ?? "—"}</span>
+            {c.filtered_reason && (
+              <span className="mt-0.5 block truncate text-[10.5px] text-ink-2" title={c.filtered_reason}>
+                <span className="chip chip-strike mr-1">filtered</span>{c.filtered_reason}
+              </span>
+            )}
             {(() => {
               const gaps = [
                 ...(c.complete === false ? (c.missing ?? []).filter((m) => m !== "website").map((m) => MISSING[m] ?? m) : []),
@@ -311,10 +330,9 @@ export default function ListPage() {
           <p className="mt-1 max-w-[64ch] text-[12.5px] leading-relaxed text-ink-2">{data.description}</p>
           {/* the one rule of this page: nothing joins it because a scraper found it */}
           <p className="mt-1.5 text-[12px] text-ink-3">
-            {listed === s.companies
-              ? <>The {s.companies} companies in the list file.</>
-              : <>The {listed} companies from your list (numbered, first), then {s.companies - listed} more Bengaluru and
-                Hyderabad companies the pipeline found that clear the guardrails, complete ones first.</>}
+            <>The {listed} hand-picked companies in the list file, numbered 1–{listed} in its order — a filtered one keeps
+              its number and says why. Below them, in a section of their own,{" "}
+              {(mp?.total_unfiltered ?? 0).toLocaleString()} more Bengaluru and Hyderabad companies the pipeline found, 50 to a page.</>
           </p>
         </div>
         <OperatorOnly>
@@ -349,13 +367,13 @@ export default function ListPage() {
 
       {/* ------------------------------------------------------------ controls */}
       <div className="flex flex-wrap items-center gap-2">
-        <CityFilter value={city} onChange={setCity} counts={counts} />
-        <PayFilter value={pay} onChange={setPay} counts={payCounts} />
+        <CityFilter value={city} onChange={(v) => { setCity(v); setPage(1); }} counts={counts} />
+        <PayFilter value={pay} onChange={(v) => { setPay(v); setPage(1); }} counts={payCounts} />
         <label className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setQ(e.target.value); setPage(1); }}
             placeholder="Find a company"
             className="h-8 w-full rounded-md border border-line bg-surface pr-2 pl-7 text-[12px] placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
           />
@@ -363,7 +381,8 @@ export default function ListPage() {
         <span className="marginal ml-auto">{rows.length} shown</span>
       </div>
 
-      {/* ------------------------------------------------------------ the table */}
+      {/* ------------------------------------------------------------ the hand-picked list */}
+      <h2 className="text-[13.5px] font-semibold">Hand-picked <span className="tnum font-normal text-ink-3">· {listed}</span></h2>
       <div className="plate overflow-x-auto">
         <div className="min-w-[1080px]">
           <div className={`${COLS} border-b border-line px-4 py-2`}>
@@ -385,14 +404,34 @@ export default function ListPage() {
             </p>
           ) : (
             <ul className="divide-y divide-line">
-              {shown.map(renderRow)}
+              {shown.map((c) => renderRow(c))}
             </ul>
           )}
         </div>
       </div>
 
+      {/* ------------------------------------------------------------ the cities' other companies */}
+      {mp && mp.total_unfiltered > 0 && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h2 className="text-[13.5px] font-semibold">
+              Also in Bengaluru &amp; Hyderabad <span className="tnum font-normal text-ink-3">· {mp.total.toLocaleString()}</span>
+            </h2>
+            <p className="text-[12px] text-ink-3">Not on your list: found by the pipeline, clear the guardrails, complete ones first.</p>
+          </div>
+          <div className="plate overflow-x-auto">
+            <div className="min-w-[1080px]">
+              {more.length === 0
+                ? <p className="px-4 py-8 text-[13px] text-ink-3">Nothing matches.</p>
+                : <ul className="divide-y divide-line">{more.map((c, i) => renderRow(c, (mp.page - 1) * mp.per + i + 1))}</ul>}
+            </div>
+          </div>
+          <Pager page={mp.page} pages={mp.pages} onPage={setPage} />
+        </section>
+      )}
 
-      <BelowBar rows={data.below_bar ?? []} floor={data.pay_floor_lpa ?? 20} />
+
+      <BelowBar rows={data.below_bar ?? []} total={data.below_bar_total} floor={data.pay_floor_lpa ?? 20} />
 
       <p className="max-w-[80ch] text-[11.5px] leading-relaxed text-ink-3">
         Stage, raised and CTC are the report&apos;s words{data.source ? ` (${data.source})` : ""}, not the pipeline&apos;s.
@@ -445,14 +484,14 @@ function PayFilter({
 /** List rows whose best evidence of full-time fresher pay is under the India floor —
  *  hidden from the list and from every queue, never deleted, and back on their own when
  *  a posting or the list states a figure at or above it. Collapsed by default. */
-function BelowBar({ rows, floor }: { rows: Row[]; floor: number }) {
+function BelowBar({ rows, floor, total }: { rows: Row[]; floor: number; total?: number }) {
   if (!rows.length) return null;
   return (
     <details className="plate group">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[12.5px] text-ink-2 hover:text-ink">
         <ChevronRight size={13} className="text-ink-3 transition-transform duration-200 group-open:rotate-90" />
         <span className="font-medium">Below the ₹{floor}L bar</span>
-        <span className="chip tnum">{rows.length}</span>
+        <span className="chip tnum">{total ?? rows.length}</span>
         <span className="marginal ml-auto">hidden — not chased, not deleted</span>
       </summary>
       <ul className="divide-y divide-line border-t border-line">
@@ -468,6 +507,19 @@ function BelowBar({ rows, floor }: { rows: Row[]; floor: number }) {
         ))}
       </ul>
     </details>
+  );
+}
+
+/** Previous / next over the server's pages (issue 10). */
+function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (n: number) => void }) {
+  if (pages <= 1) return null;
+  const btn = "h-8 cursor-pointer rounded-md border border-line bg-surface px-3 text-[12px] text-ink-2 transition-colors hover:text-ink disabled:cursor-default disabled:opacity-40";
+  return (
+    <nav className="flex items-center justify-end gap-2" aria-label="Pages">
+      <button className={btn} disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+      <span className="tnum text-[12px] text-ink-3">page {page} of {pages}</span>
+      <button className={btn} disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+    </nav>
   );
 }
 

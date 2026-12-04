@@ -207,10 +207,17 @@ def mask_email(address: str | None) -> str | None:
 
 # ZONULY ▸ people search · referrers · access control ▸ api · access control middleware ▸ access.redact_contact(): Mask a serialised contact. No-op locally, and no-op for the key holder.
 def redact_contact(row: dict) -> dict:
-    """Mask a serialised contact. No-op locally, and no-op for the key holder."""
-    if _unrestricted():
+    """Mask a serialised contact. No-op locally.
+
+    2026-12-05, review issue 8: a public instance serves the snapshot, whose addresses are
+    stand-ins (scripts/make_demo_db._stand_in: "ade34bc9@latch.bio"), never real ones. Shown
+    whole to the signed-in operator they read as real but strange addresses, so on a public
+    instance the address is masked for everyone; the key holder still sees the rest."""
+    if not PUBLIC:
         return row
     row["email"] = mask_email(row.get("email"))
+    if _operator.get():
+        return row
     # who the operator has written to is his own outreach record, not product data (2026-11-12)
     row["mailed_by_tejmul"] = False
     if row.get("affiliation_evidence"):
@@ -223,8 +230,9 @@ def redact_contact(row: dict) -> dict:
 
 # ZONULY ▸ email drafting · access control ▸ api · access control middleware ▸ access.redact_email(): Same for a drafted message: the draft is the demo, the recipient is not.
 def redact_email(row: dict) -> dict:
-    """Same for a drafted message: the draft is the demo, the recipient is not."""
-    if _unrestricted():
+    """Same for a drafted message: the draft is the demo, the recipient is not (and on a public
+    instance the recipient is a snapshot stand-in, so it is masked for the operator too)."""
+    if not PUBLIC:
         return row
     row["to_email"] = mask_email(row.get("to_email"))
     return row

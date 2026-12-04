@@ -245,9 +245,28 @@ _BANDS = {"pays": 0, "deep_pockets": 1, "funded": 2, "thin": 3, "unknown": 4}
 
 
 # ZONULY ▸ scraping ▸ data ingestion · hand-picked company lists ▸ lists.rows(): The list as the dashboard shows it: the header, then every company in list order
-def rows(key: str) -> dict:
+def _filtered_reason(c: Company) -> str | None:
+    """Why a hand-picked company is not chased, shown on its row instead of hiding or renumbering it."""
+    if c.status == "below_pay_bar":
+        return c.status_reason or "pay proved under the ₹20 LPA floor"
+    if c.status:
+        return f"{c.status}: {c.status_reason or ''}".strip(": ")
+    if c.overrated:
+        return f"overrated: {c.overrated_reason or 'famous'}"
+    if c.tier == "reject":
+        return f"rejected: {c.tier_reason or ''}".strip(": ")
+    return None
+
+
+def rows(key: str, *, page: int = 1, per: int = 50, q: str = "", city: str = "all", pay: str = "all") -> dict:
     """The list as the dashboard shows it: the header, then every company in list order
-    with what the database knows — roles, people, who to ask first, hiring proof."""
+    with what the database knows — roles, people, who to ask first, hiring proof.
+
+    2026-12-05, review issue 10: the page was titled "Top 50" but showed 2,181 companies, its
+    numbering skipped (listed rows under the pay bar moved to another block) and it rendered
+    500K+ characters. Now `listed` is every hand-picked row in file order, numbered 1..N with
+    no gaps — a filtered one keeps its number and says why — and `more` (the other companies in
+    the list's cities) is its own section, filtered here and paged `per` rows at a time."""
     from jobhunter.contacts import roles as roleclass
     from jobhunter.network import _reachable
 
@@ -294,10 +313,12 @@ def rows(key: str) -> dict:
         cpeople = sorted(people_by.get(c.id, []), key=lambda p: (p.referral_rank or 9))
         reachable = _reachable(c, cpeople)
         best = reachable[0] if reachable else None
-        fresher = [j for j in cjobs if not j.is_senior]
-        (below if c.status == "below_pay_bar" else out).append({
+        fresher = [j for j in cjobs if j.fresher == "fresher"]     # said by the posting (fresher.py)
+        is_listed = c.list_key == key
+        (below if c.status == "below_pay_bar" and not is_listed else out).append({
             "id": c.id, "rank": c.list_rank, "name": c.name, "city": c.city,
-            "listed": c.list_key == key,
+            "listed": is_listed,
+            "filtered_reason": _filtered_reason(c) if is_listed else None,
             "what": c.description or meta.get("what"),
             "website": c.website, "careers_url": c.careers_url,
             "website_note": None if c.website else meta.get("website_check"),
@@ -309,7 +330,8 @@ def rows(key: str) -> dict:
             "ats": c.ats, "email_pattern": c.email_pattern,
             "roles": {
                 "total": len(cjobs), "fresher": len(fresher),
-                "titles": [j.title for j in sorted(cjobs, key=lambda j: (j.is_senior, -(j.match_score or 0)))[:5]],
+                "titles": [j.title for j in sorted(cjobs, key=lambda j: (j.fresher != "fresher", j.is_senior,
+                                                                         -(j.match_score or 0)))[:5]],
                 "best_score": max((j.match_score or 0 for j in cjobs), default=0) or None,
             },
             "people": {
@@ -319,7 +341,7 @@ def rows(key: str) -> dict:
                 "current": sum(1 for p in cpeople if p.affiliation in ("verified-current", "likely-current")),
                 "by_source": _count(p.source for p in cpeople),
                 "best": {
-                    "id": best.id, "name": best.name, "email": best.email or best.email_unverified, "confidence": best.confidence,
+                    "id": best.id, "name": best.name, "email": best.email, "confidence": best.confidence,
                     "affiliation": best.affiliation,
                     "label": roleclass.LABELS.get(best.role_class or "", best.role_class),
                 } if best else None,
@@ -342,11 +364,29 @@ def rows(key: str) -> dict:
             "missing": json.loads(c.complete_missing) if c.complete_missing else [],
         })
 
+    listed = [r for r in out if r["listed"]]
+    for i, r in enumerate(listed, 1):
+        r["n"] = i                                   # 1..N, no gaps, file order
+    more_all = [r for r in out if not r["listed"]]
+    needle = (q or "").strip().lower()
+    want_city = (city or "all").lower()
+    more = [r for r in more_all
+            if (want_city == "all" or want_city in (r["city"] or "").lower())
+            and (pay == "all" or r["pay_group"] == pay)
+            and (not needle or needle in f"{r['name']} {r['what'] or ''}".lower())]
+    per = max(10, min(int(per or 50), 200))
+    pages = max(1, -(-len(more) // per))
+    page = max(1, min(int(page or 1), pages))
     return {
         "key": spec["key"], "name": spec.get("name"), "title": spec.get("title"),
         "description": (spec.get("description") or "").strip(), "source": spec.get("source"),
-        "companies": out,
-        "below_bar": below,
+        "listed": listed,
+        "more": more[(page - 1) * per: page * per],
+        "more_page": {"page": page, "per": per, "pages": pages, "total": len(more), "total_unfiltered": len(more_all)},
+        # kept for older clients and the CLI: the listed rows only, never the whole city set
+        "companies": listed,
+        "below_bar": below[:per],
+        "below_bar_total": len(below),
         "pay_floor_lpa": india.MIN_LPA,
         "stats": {
             "companies": len(out),

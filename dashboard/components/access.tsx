@@ -18,7 +18,7 @@ type Access = { ready: boolean; publicInstance: boolean; snapshot: Health["snaps
 const WARM_PATHS = [
   "/api/companies/grouped",
   "/api/network",
-  "/api/lists/india-star",
+  "/api/lists/india-star?page=1&per=50&q=&city=all&pay=all",
   "/api/graph/map?view=market",
   "/api/graph/map?view=pipeline",
   "/api/leads?source=all&city=all&who=ready&offset=0&limit=50",

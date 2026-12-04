@@ -13,6 +13,14 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from jobhunter.db import Company, Contact, Email, EmailCheck, Job, Reply, utcnow
 from jobhunter.outreach import autoreview, gmail, ledger, sender, suppress, tracker
 
+
+@pytest.fixture(autouse=True)
+def _auto_review_mode(monkeypatch):
+    """These tests are about the rules approving and the sender sending: review mode auto
+    (2026-12-05, issue 12 — manual is the default and is tested in test_review_mode.py)."""
+    monkeypatch.setenv("ZONULY_REVIEW_MODE", "auto")
+
+
 RESUME = "https://drive.google.com/file/d/RESUME/view"
 
 
@@ -37,7 +45,7 @@ def db(tmp_path, monkeypatch):
 
 def _company(engine, name="Acme", domain="acme.com", people=("Priya Sharma", "Rahul Verma")):
     with Session(engine) as s:
-        c = Company(name=name, domain=domain, website=f"https://{domain}")
+        c = Company(name=name, domain=domain, website=f"https://{domain}", description="Builds payment software for merchants, with one API for every rail.")
         s.add(c)
         s.commit()
         s.refresh(c)
@@ -49,7 +57,7 @@ def _company(engine, name="Acme", domain="acme.com", people=("Priya Sharma", "Ra
             # no_autoflush, so an uncommitted row is invisible to it
             s.add(EmailCheck(address=addr, verdict="safe", source="reacher"))
             s.commit()
-            p = Contact(company_id=c.id, name=nm, email=addr, source="github",
+            p = Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=c.id, name=nm, email=addr, source="github",
                         confidence="verified", affiliation="verified-current", affiliation_source="org-member",
                         email_kind="company", role_class="engineer", referral_rank=3)
             s.add(p)
@@ -131,7 +139,7 @@ def test_a_personal_address_is_searched_by_itself_not_by_gmail_com(db, mailbox):
     with Session(db) as s:
         s.add(EmailCheck(address="vinod@gmail.com", verdict="safe", source="reacher"))
         s.commit()
-        p = Contact(company_id=cid, name="Vinod B", email="vinod@gmail.com", source="github", confidence="verified",
+        p = Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=cid, name="Vinod B", email="vinod@gmail.com", source="github", confidence="verified",
                     affiliation="verified-current", role_class="engineer")
         s.add(p)
         s.commit()
@@ -238,6 +246,9 @@ def test_nothing_is_approved_before_the_start(db, monkeypatch):
 def test_a_dropped_send_goes_back_to_the_queue_and_a_retry_never_sends_twice(db, monkeypatch):
     cid, (p1, _) = _company(db)
     with Session(db) as s:
+        # a fresher engineering role open: the sender refuses a company with none (issue 12)
+        s.add(Job(company_id=cid, company_name="Acme", title="SDE I", url="u-sde", fingerprint="fp-sde", source="t",
+                  description="0-1 years of experience."))
         e = Email(contact_id=p1, company_id=cid, to_email="priya@acme.com", subject="Referral at Acme", body="Hi Priya",
                   kind="cold", status="approved", approved_at=utcnow(), address_confidence="verified")
         s.add(e)

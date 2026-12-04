@@ -65,7 +65,7 @@ def world(tmp_path, monkeypatch):
             s.add(c)
         s.commit()
         ids = {k: c.id for k, c in rows.items()}
-        s.add(Contact(company_id=ids["a"], name="Priya Sharma", email="priya@acme.in", source="linkedin-public",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=ids["a"], name="Priya Sharma", email="priya@acme.in", source="linkedin-public",
                       affiliation="verified-current", email_kind="company", referral_rank=2))
         s.add(Contact(company_id=ids["b"], name="Rahul Verma", source="linkedin-public",
                       affiliation="verified-current", referral_rank=2))

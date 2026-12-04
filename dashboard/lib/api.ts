@@ -93,7 +93,9 @@ export type LeadsPayload = {
   total: number;
   offset: number;
   limit: number;
-  counts: { total: number; linkedin: number; with_email: number; by_source: Record<LeadSource, number> };
+  /** with_email: people in this view with a proved address; people_with_address: everyone with one
+   *  (jobhunter/metrics.py — the same number the Dashboard and Scraping health show). */
+  counts: { total: number; linkedin: number; with_email: number; people_with_address?: number; by_source: Record<LeadSource, number> };
   source: string;
   city: string;
   who: string;
@@ -439,6 +441,13 @@ export type Health = {
     schema_ok?: boolean;
     lists?: Record<string, number>;
   } | null;
+  /** Who approves: outreach.review_mode (review issue 12). Newer backends only. */
+  review_mode?: { mode: "manual" | "auto"; label: string; detail: string } | { error: string } | null;
+  /** When the data last moved (api.freshness, review issue 11). Newer backends only. */
+  freshness?: {
+    last_scrape: string | null; last_audit: string | null; last_data: string | null;
+    hours: { scrape: number | null; audit: number | null }; stale: boolean; threshold_hours: number;
+  } | { error: string } | null;
 };
 
 /** GET /api/audit — the hourly scrape audit (jobhunter/audit.py) and its 48-hour history.
@@ -514,6 +523,10 @@ export type AuditPayload = {
   last: AuditReport | null;
   history: { at: string; status: string; alerts: string[]; fill: AuditFill; last_hour: AuditReport["last_hour"]; rejects: { total: number } }[];
   agent?: { label: string; every_minutes: number };
+  /** live, from jobhunter/metrics.py — the same numbers the Dashboard and Leads show */
+  // review issue 9: every number from jobhunter/metrics.py, named the same on every page
+  addresses?: { people_with_address: number; companies_with_address: number; people_total: number;
+    ready_referrers?: number; companies_complete?: number; companies_tracked?: number };
 };
 
 /** GET /api/outreach/pipeline — the send pipeline end to end, counts first. On the

@@ -34,10 +34,13 @@ const FIELDS: { key: string; label: string; hint: string }[] = [
   { key: "hiring_verified", label: "Hiring verified", hint: "a role title on their page" },
   { key: "careers_url", label: "Careers page", hint: "own site or ATS" },
   { key: "has_people", label: "Anyone found", hint: "≥ 1 person" },
-  { key: "people_with_email", label: "Anyone with an address", hint: "≥ 1 address" },
+  { key: "people_with_email", label: "Anyone with a proved address", hint: "≥ 1 proved address" },
   { key: "referrers_3", label: "3 confirmed referrers", hint: "still there, can refer" },
-  { key: "referrer_with_email", label: "Confirmed referrer + address", hint: "ready to ask" },
-  { key: "complete", label: "Complete", hint: "every part above" },
+  { key: "referrer_with_email", label: "Confirmed referrer + proved address", hint: "ready to ask" },
+  // review issue 9: "Complete" is the complete bar — the Dashboard's and Companies' number;
+  // every one of the fields filled is a different thing and is named so
+  { key: "complete", label: "Complete", hint: "the complete bar — same as Dashboard and Companies" },
+  { key: "all_fields", label: "Every field filled", hint: "all parts above, valuation included" },
 ];
 
 const AFFILIATION: { key: string; label: string }[] = [
@@ -99,6 +102,7 @@ export default function HealthPage() {
     <div ref={root}>
       {head}
       <Banner r={r} every={data.agent?.every_minutes ?? 60} hours={data.history.length} />
+      {data.addresses ? <Addresses a={data.addresses} /> : null}
       <Throughput r={r} />
       <Referrals r={r} />
       <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
@@ -150,6 +154,26 @@ function Banner({ r, every, hours }: { r: AuditReport; every: number; hours: num
         <p className="marginal">Average completeness</p>
         <p className="tnum text-[26px] leading-none font-medium tracking-[-0.02em]">{r.fill.avg_completeness.toFixed(1)}%</p>
         <p className="mt-1 text-[11px] text-ink-3">{r.fill.companies.toLocaleString()} active companies</p>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ addresses, live */
+
+// Read now, not from the last hourly report: the same definition and the same number as the
+// Dashboard and Leads (jobhunter/metrics.py — a proved, mailable address on contact.email).
+function Addresses({ a }: { a: NonNullable<AuditPayload["addresses"]> }) {
+  return (
+    <section data-anim className="plate mt-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 border-b border-line px-4 py-3">
+        <h2 className="text-[13.5px] font-semibold">Addresses now</h2>
+        <p className="text-[12px] text-ink-3">Proved deliverable and found somewhere real. The same count as the Dashboard and Leads.</p>
+      </div>
+      <div className="grid grid-cols-3 divide-x divide-line">
+        <Stat label="People with a proved address" value={a.people_with_address} hero />
+        <Stat label="Companies with one" value={a.companies_with_address} />
+        <Stat label="People found" value={a.people_total} hint={typeof a.ready_referrers === "number" ? `${a.ready_referrers.toLocaleString()} ready to ask` : undefined} />
       </div>
     </section>
   );
@@ -207,7 +231,6 @@ function Referrals({ r }: { r: AuditReport }) {
         <Stat label="Ready referrers added" value={x.ready_added ?? 0} hero hint={`${x.ready_added_with_email ?? 0} with an address`} />
         <Stat label="From LinkedIn" value={x.linkedin_added ?? 0} hint="public search results" />
         <Stat label="Reached 3 ready" value={x.companies_reached_target ?? 0} hint={`companies · ${x.emails_found ?? 0} addresses found`} />
-        <Stat label="Addresses by pattern" value={x.addresses_found?.by_pattern ?? 0} hint="confirmed format, MX-checked" />
         <Stat label="Gained an address" value={x.companies_gained_email ?? 0}
           hint={x.companies_gained_email == null ? "from the next audit" : "companies, 0 → ≥1"} />
         <Stat label="Became complete" value={x.companies_became_complete ?? 0} hint="now shown" />

@@ -254,12 +254,15 @@ def combine(name: str, what: str | None, line: str | None) -> str | None:
 
 # ZONULY ▸ enrichment ▸ enrichment · company fill ▸ fill._rank(): Sort key for a passing description candidate: names the company first, then source kind,
 def _rank(c: Cand, ok: guardrails.Check, name: str, domain: str | None) -> tuple:
-    """Sort key for a passing description candidate: names the company first, then source kind,
-    then closeness to about 200 characters."""
+    """Sort key for a passing description candidate: source first, in the order the 2026-12-05
+    review asked for (a directory's line arrives through its own channel and stands once it
+    passes) — the homepage's own meta description, then the About page, then anything else —
+    then names the company, then closeness to about 200 characters."""
     named = guardrails.names_company(ok.value, name, domain)
-    kind = {"jsonld": 0, "meta": 1, "about:jsonld": 1, "about:meta": 1, "og": 2, "about:og": 2, "linkedin": 3,
-            "twitter": 4, "about:twitter": 4, "paragraph": 5, "about:paragraph": 5, "combined": 9}.get(c.kind, 6)
-    return (0 if named else 1, kind, abs(len(ok.value) - 200) // 80)
+    kind = {"jsonld": 0, "meta": 1, "og": 2,                                     # the homepage
+            "about:jsonld": 3, "about:meta": 4, "about:og": 5, "about:paragraph": 6,  # the About page
+            "linkedin": 7, "twitter": 8, "about:twitter": 8, "paragraph": 9, "combined": 12}.get(c.kind, 10)
+    return (kind, 0 if named else 1, abs(len(ok.value) - 200) // 80)
 
 
 # ZONULY ▸ validation · guardrails · enrichment ▸ enrichment · company fill ▸ fill.best_description(): (the best candidate that passes the guardrails, the reasons the others were refused).

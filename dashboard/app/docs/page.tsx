@@ -3,6 +3,7 @@ import { A, C, Callout, Doc, H2, H3, Lead, P, PageCards, UL } from "@/components
 import { Sieve } from "@/components/docs/sieve";
 import { PipelineDiagram } from "@/components/docs/diagrams";
 import { STAGES } from "@/lib/docs-content";
+import { ReviewModeSentence } from "@/components/review-mode";
 
 export const metadata: Metadata = { title: "Overview" };
 
@@ -41,9 +42,8 @@ export default function Overview() {
       <H2>The pipeline in one picture</H2>
       <P>
         Thirteen stages take a company nobody has heard of to a sent referral ask. The one that matters most —
-        deciding that <em>this</em> email may go to <em>this</em> person — is the review gate. Since 26 Oct 2026 it is
-        run by written rules rather than a click: every draft is approved or rejected, the reason written to{" "}
-        <C>logs/autoreview.log</C>, and each rejection is read and its cause fixed in the stage that made it.
+        deciding that <em>this</em> email may go to <em>this</em> person — is the review gate. <ReviewModeSentence /> Each
+        rejection is read and its cause fixed in the stage that made it.
       </P>
       <PipelineDiagram stages={STAGES} />
 

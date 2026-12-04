@@ -387,8 +387,8 @@ def _world(engine, *, name="Priya Sharma", brief=True):
         job = Job(title="Backend Engineer", company_id=co.id, company_name="Acme AI", url="https://acme.ai/jobs/1",
                   source="ashby", needs_brief=json.dumps(_brief()) if brief else None)
         s.add(EmailCheck(address="priya@acme.ai", verdict="safe", source="reacher")); s.commit()
-        p = Contact(company_id=co.id, name=name, email="priya@acme.ai", source="github", confidence="verified",
-                    affiliation="verified-current", affiliation_source="org-member", email_kind="company",
+        p = Contact(email_source="github", email_proof_url="https://github.com/test-fixture", email_verified_by="delivered", company_id=co.id, name=name, email="priya@acme.ai", source="github", confidence="verified",
+                    github="https://github.com/test-fixture", affiliation="verified-current", affiliation_source="org-member", email_kind="company",
                     role="Senior Software Engineer at Acme", role_class="engineer", referral_rank=1,
                     affiliation_evidence="company address, committed to acme/voice-sdk on 2026-09-01")
         s.add(job)

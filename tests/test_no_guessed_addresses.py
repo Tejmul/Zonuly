@@ -62,8 +62,10 @@ def test_every_guess_marker_is_caught(session, field, value):
 
 
 def test_an_address_that_was_actually_found_is_still_kept_unproved(session):
-    """The verification pipeline needs these. Found is not guessed."""
-    session.add(Contact(company_id=1, name="Found Person", source="github", email="dev@acme.in"))
+    """The verification pipeline needs these. Found is not guessed — and since 2026-12-05 "found"
+    has to point somewhere: a commit address carries the committer's GitHub login."""
+    session.add(Contact(company_id=1, name="Found Person", source="github", email="dev@acme.in",
+                        github="https://github.com/dev1"))
     session.commit()
     c = session.exec(select(Contact).where(Contact.name == "Found Person")).one()
     assert c.email is None, "unproved still never sits on contact.email"
@@ -72,17 +74,18 @@ def test_an_address_that_was_actually_found_is_still_kept_unproved(session):
     assert session.exec(select(ExtractionReject)).all() == []
 
 
-def test_a_proved_address_survives_even_if_its_provenance_looks_like_a_pattern(session):
-    """Proof beats provenance: once check-if-email-exists says safe, how we first guessed at the
-    shape of it stops mattering."""
+def test_a_mail_server_check_does_not_launder_a_guessed_address(session):
+    """2026-12-05, Tejmul: remove an address when "its stored source says pattern / guess". Before
+    today a check-if-email-exists `safe` made a pattern-built address acceptable ("proof beats
+    provenance"); now a guess stays a guess however it tested."""
     session.add(EmailCheck(address="real@acme.in", verdict="safe", source="reacher"))
     session.commit()
     session.add(Contact(company_id=1, name="Proved Person", source="pattern",
                         email="real@acme.in", email_status="real"))
     session.commit()
     c = session.exec(select(Contact).where(Contact.name == "Proved Person")).one()
-    assert c.email == "real@acme.in"
-    assert c.email_verified_by == "reacher"
+    assert c.email is None and c.email_unverified is None
+    assert c.email_status.startswith("rejected:")
 
 
 def test_an_apify_proved_address_is_labelled_real(session):

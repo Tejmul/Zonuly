@@ -104,9 +104,84 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 _SENIORITY = [
     ("exec", re.compile(r"\b(ceo|cto|founder|chief|vp|vice president|president|head of|director)\b", re.I)),
     ("staff", re.compile(r"\b(staff|principal|distinguished|fellow|architect|l[6-9]\b)\b", re.I)),
-    ("senior", re.compile(r"\b(senior|sr\.?|lead|sde\s*(?:3|iii)|l5\b)\b", re.I)),
+    ("senior", re.compile(r"\b(senior|sr\.?|lead|founding|tech lead|sde\s*(?:3|iii)|l5\b)\b", re.I)),
     ("junior", re.compile(r"\b(junior|jr\.?|intern|graduate|associate|sde\s*(?:1|i)\b|entry[- ]level|new grad)\b", re.I)),
 ]
+
+# 2026-12-05, review issue 2: "Principal Forward Deployed Engineer" and "Senior Machine Learning
+# Engineer" at Sarvam were labelled "Software engineer, SDE 1-3" — the senior pattern above needs
+# the senior word right next to a short list of nouns, so any other words in between fell through
+# to the generic "engineer". The TITLE is now read bucket by bucket, senior words before "engineer":
+#   founder → manager / director / head of / VP (of something technical) → tech recruiter →
+#   senior (senior, sr, staff, principal, lead, founding, architect, tech lead — anywhere in an
+#   engineering title) → engineer → recruiter → other.
+# A bio keeps the strict adjacency patterns: "senior leadership" in a bio promotes nobody.
+_TITLE_SENIOR = re.compile(
+    r"\b(senior|sr\.?|staff|principal|lead|founding|architect|distinguished|tech lead|"
+    r"sde\s*(?:3|iii|4|iv)|l[5-9])\b", re.I)
+_TITLE_ENG = re.compile(
+    r"\b(engineer\w*|developer|scientist|researcher|sde|swe|programmer|architect|devops|sre|mts|"
+    r"member of (?:the )?technical staff|tech lead)\b", re.I)
+#: an engineering word within four words after the senior word, or two words before it
+_NEAR_AFTER = re.compile(r"(?:\W*[\w/&+.-]+){0,4}?\W*" + _TITLE_ENG.pattern, re.I)
+_NEAR_BEFORE = re.compile(_TITLE_ENG.pattern + r"(?:\W+[\w/&+.-]+){0,2}?\W+$", re.I)
+# "Member of Technical Staff" is the engineer title at AI labs: its "staff" is not a level
+_MTS = re.compile(r"\bmember of (?:the )?technical staff\b", re.I)
+_TITLE_MANAGER = re.compile(
+    r"\b(director|head of|vp|vice president|engineering manager|"
+    r"manager\W+(?:of\W+)?(?:(?!at\b)[\w&/+-]+\W+){0,2}?(?:engineering|software|"
+    r"(?:applications?|software|web|apps?|java|python|\.net) development|devops|platform|infrastructure))\b", re.I)
+_TECHNICAL = re.compile(
+    r"\b(engineering|technology|tech|technical|software|platform|infrastructure|ai|ml|machine learning|data|"
+    r"r&d|product engineering|devops|security|backend|frontend|mobile|developer)\b", re.I)
+
+
+def _names_tech_team(m: re.Match, title: str) -> bool:
+    """Does this manager word head a technical team? The technical word must follow within three
+    words, before any "at" / "@" (that is the company), or sit right before it ("Engineering
+    Director"). "Manager, Software Engineering" already names the team in the match itself."""
+    if m.group(0).lower().startswith(("engineering manager", "manager")):
+        return True
+    after = re.split(r"\s(?:at|@)\s|@|\|", title[m.end():m.end() + 60], maxsplit=1)[0]
+    words = re.findall(r"[\w/&+.-]+", after)
+    head = " ".join(w for w in words if w.lower() not in ("of", "the", "and", "&", "for"))
+    if _TECHNICAL.search(" ".join(head.split()[:3])):
+        return True
+    return bool(re.search(_TECHNICAL.pattern + r"\W+$", title[max(0, m.start() - 30):m.start()], re.I))
+
+
+def _title_verdict(title: str) -> RoleVerdict | None:
+    """The bucket a job title puts this person in, checked in the brief's order, or None."""
+    def v(key: str, m: re.Match) -> RoleVerdict:
+        return RoleVerdict(key, _seniority_of(title), RANKS.get(key, DEFAULT_RANK), m.group(0)[:120], "rules")
+
+    for key, pattern in _PATTERNS:
+        if key in ("founder", "eng_manager", "tech_recruiter"):
+            m = pattern.search(title)
+            if m:
+                return v(key, m)
+            if key == "eng_manager":
+                # the technical word must name the team: "Director of Engineering", "VP, Platform
+                # Engineering", "Engineering Director" — not the company ("… at Acme Software Ltd")
+                for m in _TITLE_MANAGER.finditer(title):
+                    if _names_tech_team(m, title):
+                        return v("eng_manager", m)
+    # the senior word must sit beside the engineering word ("Senior … Engineer", "DevOps Lead"):
+    # a GitHub bio holds many sentences, and "Senior Technical Writer … with engineers" is no engineer
+    plain = _MTS.sub("MTS", title)          # MTS: "staff" there is the title, not a level
+    for m in _TITLE_SENIOR.finditer(plain):
+        word = m.group(0).lower()
+        after = plain[m.end():m.end() + 60]
+        before = plain[max(0, m.start() - 40):m.start()]
+        if word in ("tech lead", "architect") or word.startswith(("sde", "l")) and word not in ("lead",) \
+                or _NEAR_AFTER.match(after) or _NEAR_BEFORE.search(before):
+            return v("senior_engineer", m)
+    for key in ("engineer", "recruiter"):
+        m = dict(_PATTERNS)[key].search(title)
+        if m:
+            return v(key, m)
+    return None
+
 
 # A shared mailbox is a role signal in itself — nobody named "careers" refers anyone.
 _ALIAS_ROLE = {
@@ -144,6 +219,7 @@ class RoleVerdict:
 # ZONULY ▸ scoring · people search · referrers ▸ people · contact discovery · email proof ▸ roles._seniority_of(): Return the first seniority level whose pattern matches the title text, or None.
 def _seniority_of(text: str) -> str | None:
     """Return the first seniority level whose pattern matches the title text, or None."""
+    text = _MTS.sub("member of technical", text)      # MTS is a title, not a staff level
     for level, pattern in _SENIORITY:
         if pattern.search(text):
             return level
@@ -154,6 +230,10 @@ def _seniority_of(text: str) -> str | None:
 def classify(role: str | None, *, name: str | None = None, email: str | None = None,
              bio: str | None = None) -> RoleVerdict:
     """Classify one person from whatever public text we hold. Never guesses silently."""
+    if (role or "").strip():
+        tv = _title_verdict(role.strip())
+        if tv is not None:
+            return tv
     blob = " ".join(filter(None, [role, bio]))
     if blob.strip():
         for key, pattern in _PATTERNS:

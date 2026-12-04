@@ -50,6 +50,7 @@ class SiteContact:
     source: str = "site"
     confidence: str = "scraped"
     is_recruiter: bool = False
+    page: str | None = None     # the exact page the address was read on — its proof (2026-12-05)
 
 
 # ZONULY ▸ scraping · people search · referrers ▸ people · contact discovery · email proof ▸ site_scraper._same_domain(): True when the email address belongs to the given domain (or a subdomain of it).
@@ -87,6 +88,7 @@ async def scrape(http: httpx.AsyncClient, website: str, domain: str | None = Non
                 name=_name_near(html, raw),
                 role="Recruiting" if recruiter else None,
                 is_recruiter=recruiter,
+                page=base + path,
             )
         if len(found) >= 12:
             break

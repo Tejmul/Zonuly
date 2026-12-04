@@ -45,7 +45,9 @@ def test_member_of_technical_staff_is_an_engineer():
     """MTS is the standard engineer title at OpenAI, Anthropic, Mistral and most agent labs."""
     v = roles.classify("Member of the Technical Staff, Agent R&D")
     assert v.role_class == "engineer"
-    assert v.seniority == "staff"
+    # 2026-12-05 (review issue 2): the "staff" in MTS is the title, not a staff level — an MTS is
+    # bucketed "Software engineer, SDE 1-3"; "Senior Member of Technical Staff" is senior.
+    assert v.seniority is None
 
 
 def test_the_commercial_titles_still_rank_last():
@@ -135,11 +137,11 @@ def test_a_proved_address_beats_an_unproved_one_in_a_merge(tmp_path, monkeypatch
     with Session(engine) as s:
         s.add(Company(id=1, name="OpenHands"))
         s.add(Contact(id=20, company_id=1, name="A", github="https://github.com/a",
-                      source="github", email_unverified="a@example.com"))
-        s.add(EmailCheck(address="a@example.com", verdict="safe", source="apify"))
+                      source="github", email_unverified="a@all-hands.dev"))
+        s.add(EmailCheck(address="a@all-hands.dev", verdict="safe", source="apify"))
         s.commit()
-        s.add(Contact(id=21, company_id=1, name="A", github="https://github.com/a",
-                      source="apify", email="a@example.com", email_status="real",
+        s.add(Contact(email_source="github", email_proof_url="https://github.com/test-fixture", id=21, company_id=1, name="A", github="https://github.com/a",
+                      source="apify", email="a@all-hands.dev", email_status="real",
                       email_verified_by="apify"))
         s.commit()
     mod = _dedupe_module()
@@ -149,7 +151,7 @@ def test_a_proved_address_beats_an_unproved_one_in_a_merge(tmp_path, monkeypatch
     with Session(engine) as s:
         kept = s.exec(select(Contact).where(Contact.company_id == 1)).all()
         assert len(kept) == 1
-        assert kept[0].email == "a@example.com"
+        assert kept[0].email == "a@all-hands.dev"
         assert kept[0].email_status == "real"
 
 

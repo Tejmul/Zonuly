@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { A, C, Callout, Defs, Doc, H2, H3, Lead, P, Table, UL } from "@/components/docs/prose";
+import { ReviewModeRefusals, ReviewModeSentence } from "@/components/review-mode";
 
 export const metadata: Metadata = { title: "Guarantees & guardrails" };
 
@@ -15,7 +16,7 @@ export default function Guarantees() {
       <Table
         head={["Guarantee", "What it means", "How it is enforced"]}
         rows={[
-          ["Nothing sends without passing the gate", "Every email is approved, as written, before it can leave — since 26 Oct 2026 by written review rules, every verdict and its reason logged.", <>The sender refuses any email that isn&apos;t <C key="a">approved</C>. Approval is set by the review rules (<C key="r">outreach/autoreview.py</C>, reasons in <C key="l">logs/autoreview.log</C>) or by hand in the Queue — nowhere else.</>],
+          ["Nothing sends without passing the gate", <ReviewModeSentence key="m" />, <>The sender refuses any email that isn&apos;t <C key="a">approved</C> the way the mode requires (<C key="r">outreach/review_mode.py</C>). <ReviewModeRefusals key="x" /></>],
           ["Nothing is invented", "No project, number, title or connection that isn’t in the source material.", <>The composer leaves a slot empty rather than guess — and an empty required slot means <strong key="n">no email</strong>. Review flags mark unsupported claims.</>],
           ["25 a day, spent well", "Each send is irreversible and burns reputation; the daily cap is a budget.", <>A send ledger is checked inside the send itself; the cap is visible on every screen.</>],
           ["Only proved addresses", "An address goes on a lead only when an SMTP check, the vendor’s check or a delivery proved it. Nothing guessed, ever.", <>A database hook (<C key="h">db._only_verified_addresses</C>) runs before every write: an unproved address is kept off the lead, a guessed one is refused outright and the refusal recorded. Where each address was found stays labelled.</>],
