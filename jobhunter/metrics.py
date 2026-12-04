@@ -12,6 +12,8 @@ for a check: it is never mailed, never shown and never counted as an address.
 2026-12-05, review issue 9 — every number a page shows, named and defined here:
 
   people_total          every person found (quarantined headings are not people)
+  referrals             people with an email in the database, proved or found — the Dashboard's
+                        "Referrals" (Tejmul, 2026-12-05); only people_with_address are ever mailed
   ready_referrers       people confirmed at the company now who could refer (guardrails.is_ready),
                         at a tracked or active company — the Leads page's "Ready referrers"
   people_with_address   people with a proved, mailable address
@@ -73,6 +75,15 @@ def address_counts_by_company(session) -> dict[int, int]:
                              .group_by(Contact.company_id)).all())
 
 
+def referrals(session) -> int:
+    """People with an email in the database: a proved one (contact.email) or one found but not
+    proved yet (contact.email_unverified). The Dashboard's "Referrals" — Tejmul, 2026-12-05:
+    "these are the total emails we have right now, so these are all kind of referrals". Only the
+    proved ones (people_with_address) are ever sent to."""
+    return session.exec(select(func.count()).select_from(Contact).where(
+        IS_PERSON, col(Contact.email).is_not(None) | col(Contact.email_unverified).is_not(None))).one()
+
+
 def verified_addresses(session) -> int:
     """Proved addresses. Equal to people_with_address by construction: contact.email holds only a
     proved address (db._only_verified_addresses), so "verified" is not a second category."""
@@ -131,6 +142,7 @@ def all_metrics(session) -> dict[str, int]:
     """Every named metric at once — what /api/metrics returns and the cross-page test compares."""
     return {
         "people_total": people_total(session),
+        "referrals": referrals(session),
         "ready_referrers": ready_referrers(session),
         "people_with_address": people_with_address(session),
         "verified_addresses": verified_addresses(session),
@@ -144,5 +156,5 @@ def all_metrics(session) -> dict[str, int]:
 
 __all__ = ["HAS_ADDRESS", "IS_PERSON", "TRACKED", "address_counts_by_company", "all_metrics",
            "companies_being_filled", "companies_complete", "companies_scraped_all", "companies_tracked",
-           "companies_with_address", "has_address", "is_tracked", "people_total", "people_with_address",
+           "companies_with_address", "has_address", "is_tracked", "people_total", "people_with_address", "referrals",
            "ready_referrers", "shown_address", "verified_addresses"]

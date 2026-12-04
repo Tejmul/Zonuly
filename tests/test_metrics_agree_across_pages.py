@@ -65,6 +65,8 @@ def test_every_page_agrees(client):
 
     # people found
     assert m["people_total"] == ov["contacts"]["total"] == ov["leads"]["people_total"] == audit["people_total"] == 4
+    # referrals: people with an email, proved or found (Asha proved; nobody else has one)
+    assert m["referrals"] == ov["contacts"]["referrals"] == 1
     # ready to ask (people): Dashboard, Leads, Scraping health
     assert m["ready_referrers"] == ov["contacts"]["ready"] == leads["counts"]["total"] == audit["ready_referrers"] == 2
     # people with a proved address

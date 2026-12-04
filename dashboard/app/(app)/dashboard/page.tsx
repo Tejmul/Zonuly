@@ -51,7 +51,7 @@ type Overview = {
   companies_all?: number;
   companies_filling?: number;
   /** review issue 9: total = metrics.people_total, ready = metrics.ready_referrers, verified = metrics.people_with_address */
-  contacts: { total: number; ready?: number; verified: number; by_confidence?: Record<string, number> };
+  contacts: { total: number; referrals?: number; ready?: number; verified: number; by_confidence?: Record<string, number> };
   companies_tracked?: number;
   /* The fields below arrived with the redesign; an older API omits them and the
      panels that need them wait rather than break. */
@@ -184,10 +184,10 @@ export default function Dashboard() {
         <Kpi
           icon={<Users size={20} />}
           tint="stone"
-          value={o.contacts.total}
-          label="People found"
-          trail={typeof o.contacts.ready === "number"
-            ? <span className="text-[12.5px] text-ink-3" title="confirmed at the company now and able to refer — the Leads page's Ready referrers">{nf(o.contacts.ready)} ready to ask</span>
+          value={o.contacts.referrals ?? o.contacts.total}
+          label="Referrals"
+          trail={typeof o.contacts.referrals === "number"
+            ? <span className="text-[12.5px] text-ink-3" title="people in the database with an email; only the checked ones are ever sent to">people with an email · {nf(o.contacts.verified)} checked</span>
             : d ? <Delta now={d.contacts.this_week} before={d.contacts.last_week} /> : null}
         />
       </section>
