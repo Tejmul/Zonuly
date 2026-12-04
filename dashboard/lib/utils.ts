@@ -52,12 +52,15 @@ export function confidenceTone(confidence: string | null | undefined) {
   }
 }
 
+/** Pay in LPA for a page (2026-12-05, issue 5 — same rule as normalize.pay_label): one value when
+ *  min and max agree, never "106–106"; "up to" / "from" when only one bound is known. */
 export function lpa(min?: number | null, max?: number | null) {
   if (min == null && max == null) return null;
-  if (min != null && max != null && Math.abs(min - max) > 0.5) {
-    return `${Math.round(min)}–${Math.round(max)}`;
-  }
-  return `${Math.round((max ?? min)!)}`;
+  if (min == null) return `up to ${Math.round(max!)}`;
+  if (max == null) return `from ${Math.round(min)}`;
+  const lo = Math.round(Math.min(min, max));
+  const hi = Math.round(Math.max(min, max));
+  return lo === hi ? `${lo}` : `${lo}–${hi}`;
 }
 
 export function relTime(iso?: string | null) {

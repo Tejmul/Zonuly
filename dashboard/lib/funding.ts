@@ -11,12 +11,14 @@ export type FundingSource = {
   funding_stage?: string | null;
   funding_round_label?: string | null;
   funding_amount_usd_m?: number | string | null;
+  funding_total_usd_m?: number | string | null;
   funding_announced?: string | null;
   funding_investors?: string[] | string | null;
   valuation_usd_m?: number | string | null;
   funding?: {
     stage?: string | null;
     amount_usd_m?: number | string | null;
+    total_usd_m?: number | string | null;
     announced?: string | null;
     investors?: string[] | null;
   } | null;
@@ -25,6 +27,8 @@ export type FundingSource = {
 export type Funding = {
   stage: string | null;
   amountUsdM: number | null;
+  /** Total raised across all rounds, when stated (2026-12-05, review issue 6). */
+  totalUsdM: number | null;
   announced: string | null;
   valuationUsdM: number | null;
   investors: string[];
@@ -69,6 +73,7 @@ export function fundingOf(r: FundingSource | null | undefined): Funding {
   return {
     stage: stageLabel(r?.funding_round_label) ?? stageLabel(r?.funding_stage ?? nested?.stage),
     amountUsdM: num(r?.funding_amount_usd_m ?? nested?.amount_usd_m),
+    totalUsdM: num(r?.funding_total_usd_m ?? nested?.total_usd_m),
     announced: (r?.funding_announced ?? nested?.announced) || null,
     valuationUsdM: num(r?.valuation_usd_m),
     investors,

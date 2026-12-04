@@ -263,6 +263,10 @@ class Job(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     # a senior-titled role is kept (the company is hiring) but ranked after fresher roles
     is_senior: bool = Field(default=False, index=True)
+    # 2026-12-05 (review issue 1): fresher | not_fresher | unknown — jobhunter/fresher.py, set by the
+    # before_flush hook whenever the title or description changes. "fresher" is said, never assumed.
+    fresher: Optional[str] = Field(default=None, index=True)
+    fresher_why: Optional[str] = None
     # the posting itself says "work from anywhere / no visa needed" — the ideal company
     remote_anywhere: bool = Field(default=False, index=True)
     company_id: Optional[int] = Field(default=None, foreign_key="company.id", index=True)
@@ -356,16 +360,46 @@ class Contact(SQLModel, table=True):
     dead_email: Optional[str] = Field(default=None, index=True)
     do_not_contact: Optional[bool] = Field(default=None, index=True)
     dnc_reason: Optional[str] = None
+    # 2026-12-05 (review issue 3): a page heading or a format example stored as a person — kept
+    # for the record, never shown, counted or mailed (guardrails.lead_name, set by the flush hook)
+    quarantined: Optional[bool] = Field(default=None, index=True)
+    quarantine_reason: Optional[str] = None
     # ---- verified addresses only (2026-10-30, Tejmul: "if I send the mail, the mail should be
     # delivered"). `email` holds an address ONLY when email_check says it is safe — the flush
     # hook (_only_verified_addresses) enforces it for every writer. Anything else waits here,
     # kept, never erased: the person is still a lead, the address only a hint until proved.
     email_unverified: Optional[str] = Field(default=None, index=True)
     email_verified_by: Optional[str] = None   # reacher | apify | delivered — who proved `email`
+    # ---- proof of where the address was FOUND (2026-12-05, Tejmul: "make sure guessed emails can
+    # never be added again"). Required for any address on `email` or `email_unverified`: the write
+    # hook derives it (email_proof.derive) and the SQLite triggers refuse a row without it.
+    email_source: Optional[str] = None        # page | github | provider | replied
+    email_proof_url: Optional[str] = None     # the page / profile / thread, or a zonuly: record reference
+    email_evidence: Optional[str] = None      # one readable line
     # ---- the hand-off CSVs (2026-11-01). Tejmul mails a numbered batch from his own merge
     # sheet, then says `--done CSVn`: set here, the person is mailed forever and no later
     # batch offers them again (outreach/handoff.py). Nothing in the pipeline sends to them.
     mailed_by_tejmul_at: Optional[datetime] = Field(default=None, index=True)
+
+
+# ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ class db.EmailRemoved: An address taken off a contact: the review record and the blocklist no writer may bring back.
+class EmailRemoved(SQLModel, table=True):
+    """An address taken off a contact because it could not be proved, bounced, looked made-up or
+    came from a data broker (2026-12-05 cleanup), or refused at the door later. Two jobs: the
+    record that lets a removal be reviewed or undone, and the blocklist — the write hook and the
+    SQLite triggers refuse any address listed here, so no scraper can bring it back."""
+
+    __tablename__ = "email_removed"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    address: str = Field(index=True)            # lower-case
+    contact_id: Optional[int] = Field(default=None, index=True)
+    company_id: Optional[int] = Field(default=None, index=True)
+    field: str = "email_unverified"             # email | email_unverified — where it sat
+    reasons: str = ""                           # "; "-joined
+    proof_type: Optional[str] = None            # what derive() found, for the record
+    proof_url: Optional[str] = None
+    batch: Optional[str] = Field(default=None, index=True)   # "cleanup-2026-12-05" | "write-hook"
+    removed_at: datetime = Field(default_factory=utcnow, index=True)
 
 
 # ZONULY ▸ scraping · filtering · validation · guardrails ▸ storage · database models and write guards ▸ class db.ExtractionReject: A value a scrape found and the guardrails refused — kept, never silently dropped.
@@ -460,7 +494,8 @@ class Email(SQLModel, table=True):
     # ---- pattern approval (outreach/patterns.py, 2026-10-16): approve a kind of email once
     segment: Optional[str] = Field(default=None, index=True)   # "<structure>:<market>", e.g. referral_engineer:india
     pattern_id: Optional[int] = Field(default=None, index=True)  # the pattern whose template wrote / approved it
-    approved_by: Optional[str] = None     # None = you, by hand; "pattern" = auto-approved by pattern_id
+    approved_by: Optional[str] = None     # "human" = your Approve click; "pattern" / auto-review = rules (None before 2026-12-05 = by hand)
+    approved_hash: Optional[str] = None   # review_mode.draft_hash of the exact draft you approved (issue 12)
     pattern_note: Optional[str] = None    # why a matching pattern did or did not approve it
 
 
@@ -868,7 +903,182 @@ def _no_guessed_addresses(session, obj) -> bool:
     return True
 
 
+# ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ db.address_delivered(): True when mail to this address went out and did not bounce — proof by use.
+def address_delivered(session, addr: str) -> bool:
+    """True when mail to this address went out (sent or replied) and did not bounce — proof by
+    use, which a name-shaped address needs (email_proof.name_shaped, 2026-12-05). Read from the
+    Email table, because `email_verified_by` is overwritten by a later mail-server check."""
+    from sqlalchemy import func
+    from sqlmodel import col, select
+
+    a = (addr or "").strip().lower()
+    if not a:
+        return False
+    with session.no_autoflush:
+        hit = session.exec(
+            select(Email.id).where(func.lower(Email.to_email) == a, col(Email.status).in_(("sent", "replied")),
+                                   ~func.lower(func.coalesce(Email.error, "")).contains("bounce")).limit(1)).first()
+    return hit is not None
+
+
+# ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ db._proof_inputs(): What email_proof.derive needs about one address, read from the contact and the session.
+def _proof_inputs(session, obj: "Contact", addr: str, *, given: bool) -> dict:
+    """What email_proof.derive needs about one address, read from the contact and the session."""
+    from sqlalchemy import func
+    from sqlmodel import select
+
+    with session.no_autoflush:
+        chk = session.get(EmailCheck, addr)
+        replied = session.exec(
+            select(Email.id, Email.gmail_thread_id).join(Reply, Reply.email_id == Email.id)
+            .where(func.lower(Email.to_email) == addr).limit(1)).first()
+    return dict(name=obj.name, delivered=address_delivered(session, addr),
+        source=obj.source, notes=obj.research_notes, github=obj.github, handle=obj.handle, linkedin=obj.linkedin,
+        verified_by=obj.email_verified_by, check_source=chk.source if chk else None,
+        check_verdict=chk.verdict if chk else None, check_detail=chk.detail if chk else None,
+        replied_email_id=replied[0] if replied else None, replied_thread=replied[1] if replied else None,
+        given_source=obj.email_source if given else None, given_url=obj.email_proof_url if given else None,
+        given_evidence=obj.email_evidence if given else None)
+
+
+# ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ db._no_unproved_source(): True when the address was refused: no proof of where it was found, a broker page,
+def _no_unproved_source(session, obj: "Contact") -> bool:
+    """True when the address was refused: no proof of where it was found, a broker page, a
+    placeholder, an address that bounced here before, or one on the removed-address blocklist
+    (2026-12-05). The proof that passes is written onto the contact (email_source,
+    email_proof_url, email_evidence). A refusal clears both address fields, is recorded in
+    extraction_reject and email_removed, and never fails the flush: the person stays a lead."""
+    from sqlalchemy import inspect as sa_inspect
+    from sqlmodel import select
+
+    from jobhunter import email_proof
+
+    addr = email_proof.norm(obj.email or obj.email_unverified)
+    if not addr:
+        return False
+    st = sa_inspect(obj)
+    # what the writer stated counts only when it was stated with this address (a stale proof left
+    # over from an earlier address must not vouch for a new one)
+    given = obj in session.new or st.attrs.email_source.history.has_changes() \
+        or st.attrs.email_proof_url.history.has_changes()
+    with session.no_autoflush:
+        blocked = session.exec(select(EmailRemoved.id).where(EmailRemoved.address == addr).limit(1)).first()
+    if blocked is not None:
+        why = "on the removed-address blocklist"
+    elif email_proof.norm(obj.dead_email) == addr:
+        why = "bounced here before"
+    else:
+        proof = email_proof.derive(addr, **_proof_inputs(session, obj, addr, given=given))
+        if isinstance(proof, email_proof.Proof):
+            obj.email_source, obj.email_proof_url, obj.email_evidence = proof.source, proof.url, proof.evidence[:500]
+            return False
+        why = proof
+    obj.email = obj.email_unverified = obj.email_verified_by = None
+    obj.email_source = obj.email_proof_url = obj.email_evidence = None
+    if (obj.email_status or "") not in _KEEP_STATUS:
+        obj.email_status = "rejected:" + why.split(":")[0].replace(" ", "-")
+    try:
+        session.add(ExtractionReject(
+            company_id=obj.company_id, contact_id=obj.id, field="contact.email", value=addr,
+            reason=f"address refused ({why}) — 2026-12-05: an address needs proof of where it was found",
+            source=obj.source, channel="address-guard"))
+        if blocked is None:
+            session.add(EmailRemoved(address=addr, contact_id=obj.id, company_id=obj.company_id,
+                                     field="email", reasons=why, batch="write-hook"))
+    except Exception:                    # noqa: BLE001 — the refusal matters, the audit rows do not
+        pass
+    return True
+
+
+#: The same rule inside SQLite, for any writer that bypasses the ORM hook (raw SQL, another tool).
+#: An address on a contact needs an allowed source and a proof URL, and must not be blocklisted.
+_PROOF_TRIGGER_BODY = """
+BEGIN
+    SELECT RAISE(ABORT, 'contact address refused: email_source must be page|github|provider|replied and email_proof_url set (jobhunter/email_proof.py)')
+    WHERE coalesce(NEW.email_source, '') NOT IN ('page', 'github', 'provider', 'replied')
+       OR trim(coalesce(NEW.email_proof_url, '')) = '';
+    SELECT RAISE(ABORT, 'contact address refused: on the removed-address blocklist (email_removed)')
+    WHERE EXISTS (SELECT 1 FROM email_removed r
+                  WHERE r.address IN (lower(trim(coalesce(NEW.email, ''))), lower(trim(coalesce(NEW.email_unverified, '')))));
+END"""
+_PROOF_TRIGGERS = (
+    "CREATE TRIGGER IF NOT EXISTS contact_address_proof_insert BEFORE INSERT ON contact "
+    "WHEN coalesce(NEW.email, '') <> '' OR coalesce(NEW.email_unverified, '') <> ''" + _PROOF_TRIGGER_BODY,
+    "CREATE TRIGGER IF NOT EXISTS contact_address_proof_update "
+    "BEFORE UPDATE OF email, email_unverified, email_source, email_proof_url ON contact "
+    "WHEN coalesce(NEW.email, '') <> '' OR coalesce(NEW.email_unverified, '') <> ''" + _PROOF_TRIGGER_BODY,
+)
+
+
+# ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ db.install_proof_triggers(): Create the address-proof triggers on a connection (idempotent).
+def install_proof_triggers(conn) -> None:
+    """Create the address-proof triggers on a connection (idempotent). Needs `email_removed`."""
+    from sqlalchemy import text
+
+    EmailRemoved.__table__.create(conn, checkfirst=True)   # the triggers read it
+    for ddl in _PROOF_TRIGGERS:
+        conn.execute(text(ddl))
+
+
+# a database made by create_all (a fresh file, every test's in-memory engine) gets them at birth
+@event.listens_for(Contact.__table__, "after_create")
+def _proof_triggers_on_create(_target, connection, **_kw) -> None:
+    install_proof_triggers(connection)
+
+
 # ZONULY ▸ people search · referrers · email verification ▸ storage · database models and write guards ▸ db._only_verified_addresses(): No writer puts an unproved address on contact.email (2026-10-30: guessed addresses…
+# ZONULY ▸ validation · guardrails ▸ storage · database models and write guards ▸ db._guard_lead_name(): A person's title loses HTML fragments; a name that is a page heading is quarantined (issue 3).
+def _guard_lead_name(obj: "Contact", session, guardrails) -> None:
+    """A person's title loses HTML fragments; a name that is a page heading, a format example or
+    read off a services / solutions / products / blog page is quarantined — kept, never shown,
+    counted or mailed (2026-12-05, issue 3). Runs for every writer, on insert and on a change."""
+    from sqlalchemy import inspect as sa_inspect
+
+    if obj not in session.new:
+        st = sa_inspect(obj)
+        if not (st.attrs.name.history.has_changes() or st.attrs.role.history.has_changes()
+                or st.attrs.research_notes.history.has_changes()):
+            return
+    if obj.role:
+        obj.role = guardrails.strip_html(obj.role)
+    chk = guardrails.lead_name(obj.name, notes=obj.research_notes, name_source=obj.name_source,
+                               has_profile=bool(obj.github or obj.linkedin or obj.handle))
+    if not chk:
+        obj.quarantined, obj.quarantine_reason = True, f"name: {chk.reason}"[:300]
+    elif obj.quarantined and (obj.quarantine_reason or "").startswith("name:"):
+        obj.quarantined, obj.quarantine_reason = None, None     # the name was fixed: a person again
+
+
+# ZONULY ▸ scoring ▸ storage · database models and write guards ▸ db._classify_fresher(): Every role whose title or description changed gets its fresher verdict (jobhunter/fresher.py).
+@event.listens_for(Session, "before_flush")
+def _classify_fresher(session, _flush_context, _instances) -> None:
+    """Every role whose title or description changed gets its fresher verdict (jobhunter/fresher.py),
+    whichever channel wrote it — so a role is never "fresher" by default (2026-12-05, issue 1)."""
+    from sqlalchemy import inspect as sa_inspect
+
+    from jobhunter import fresher
+
+    from jobhunter import guardrails
+
+    for obj in list(session.new) + list(session.dirty):
+        if isinstance(obj, Contact):
+            _guard_lead_name(obj, session, guardrails)
+            continue
+        if not isinstance(obj, Job):
+            continue
+        if obj.title and obj not in session.new and sa_inspect(obj).attrs.title.history.has_changes() \
+                or obj in session.new:
+            obj.title = guardrails.strip_html(obj.title) or obj.title
+        if obj not in session.new:
+            st = sa_inspect(obj)
+            if not (st.attrs.title.history.has_changes() or st.attrs.description.history.has_changes()
+                    or obj.fresher is None):
+                continue
+        v = fresher.classify(obj.title, obj.description)
+        obj.fresher = v.status
+        obj.fresher_why = (v.why + (f" — “{v.quote}”" if v.quote and v.quote != obj.title else ""))[:400]
+
+
 @event.listens_for(Session, "before_flush")
 def _only_verified_addresses(session, _flush_context, _instances) -> None:
     """No writer puts an unproved address on contact.email (2026-10-30: guessed addresses at
@@ -888,6 +1098,8 @@ def _only_verified_addresses(session, _flush_context, _instances) -> None:
                     or sa_inspect(obj).attrs.email_unverified.history.has_changes():
                 if _no_guessed_addresses(session, obj):
                     continue
+                if _no_unproved_source(session, obj):
+                    continue
         if not obj.email:
             continue
         if obj not in session.new and not sa_inspect(obj).attrs.email.history.has_changes():
@@ -896,7 +1108,10 @@ def _only_verified_addresses(session, _flush_context, _instances) -> None:
         with session.no_autoflush:
             chk = session.get(EmailCheck, addr)
         if chk is not None and chk.verdict == "safe":
-            obj.email, obj.email_verified_by = addr, chk.source
+            # "delivered" (mail reached them) is stronger proof than a later mail-server check
+            obj.email = addr
+            if obj.email_verified_by != "delivered":
+                obj.email_verified_by = chk.source
             # a proved address is a real one, whoever proved it (Apify's SMTP check saves here
             # without going through reacher.promote — 412 proved leads sat unlabelled, 2026-11-23)
             # Only an unlabelled or "not proved yet" lead is relabelled; a bounce, an opt-out or a
@@ -911,9 +1126,13 @@ def _only_verified_addresses(session, _flush_context, _instances) -> None:
 
 # ZONULY ▸ storage · database models and write guards ▸ storage · database models and write guards ▸ db.init_db(): Create any missing tables and add any missing columns to the SQLite database.
 def init_db() -> None:
-    """Create any missing tables and add any missing columns to the SQLite database."""
+    """Create any missing tables and add any missing columns to the SQLite database, then make
+    sure the address-proof triggers exist (a file made before 2026-12-05 has the table already,
+    so `after_create` never fired for it)."""
     SQLModel.metadata.create_all(engine)
     ensure_columns()
+    with engine.begin() as conn:
+        install_proof_triggers(conn)
 
 
 # ZONULY ▸ sign-in · auth ▸ storage · database models and write guards ▸ db.get_session(): Open a new database session on the shared SQLite engine.

@@ -33,7 +33,8 @@ export default function Configuration() {
           ["gate", "60–110 words · subject 2–8 words", "Review-flag thresholds"],
           ["compose", "structure direct_intro · 80–170 words", "Your template, its wordings and subjects"],
           ["pattern_approval", "false", "Approving a kind of email once — off"],
-          ["autoreview", "enabled true · min_quality 75", "The review gate by rules: every cold draft approved or rejected, reasons in logs/autoreview.log"],
+          ["review_mode", "manual", "manual: nothing sends until you click Approve on that exact draft · auto: the review rules approve (ZONULY_REVIEW_MODE overrides)"],
+          ["autoreview", "enabled true · min_quality 75", "The review rules: reject in either mode, approve only when review_mode is auto; reasons in logs/autoreview.log"],
           ["do_not_contact", "emails · domains · companies", "Never written to, whatever the pipeline finds"],
         ]}
       />

@@ -69,6 +69,9 @@ from jobhunter.targeting import TIER_ORDER
 
 log = logging.getLogger(__name__)
 
+#: sort order for roles on a page: fresher, then level not stated, then not fresher (fresher.py)
+_FRESHER_ORDER = {"fresher": 0, "unknown": 1, "not_fresher": 2}
+
 CROWDED_SHARE = 0.5      # of its own stage
 STUCK_MIN = 3            # companies before a stalled stage is worth flagging
 
@@ -152,6 +155,23 @@ def _families(title: str) -> list[str]:
     return hits or (["Other engineering"] if norm.title_relevant(title or "") else [])
 
 
+# ZONULY ▸ decision ▸ knowledge graph · company atlas ▸ network.best_role(): The best role a company can be asked about: fresher by its posting AND an engineering title.
+def best_role(jobs) -> tuple[int, object | None]:
+    """(how many roles are fresher engineering roles, the best of them by score). One rule for
+    "ready to ask", the bet check and the ranking (2026-12-05, review issue 7): latch.bio was #1
+    and "ready" on an "AI Biologist" role scored 40/100 as not an engineering title."""
+    from jobhunter import fresher as fr
+    ok = [j for j in jobs if fr.eligible(j)]
+    best = max(ok, key=lambda j: (getattr(j, "selection_score", None) or 0), default=None)
+    return len(ok), best
+
+
+def ready_to_ask(c: Company, jobs, reachable) -> bool:
+    """Ready to ask: hiring backed by their own page, a person we could write to, and a fresher
+    engineering role to ask about (review issue 7)."""
+    return bool(reachable) and c.hiring_status in ("verified", "role_missing") and best_role(jobs)[0] > 0
+
+
 # ZONULY ▸ knowledge graph ▸ knowledge graph · company atlas ▸ network._build_funnel(): The old atlas: pipeline stages as columns, buckets as nodes. Kept for reference —
 def _build_funnel(*, include_rejects: bool = False) -> dict:
     """The old atlas: pipeline stages as columns, buckets as nodes. Kept for reference —
@@ -201,7 +221,7 @@ def _build_funnel(*, include_rejects: bool = False) -> dict:
         ]
         if not reachable:
             no_people.add(c.id)
-        if reachable and c.hiring_status in ("verified", "role_missing"):
+        if ready_to_ask(c, jobs_by_company.get(c.id, []), reachable):
             ready.add(c.id)
 
     for c in companies:
@@ -314,7 +334,7 @@ def _build_funnel(*, include_rejects: bool = False) -> dict:
         "definitions": {
             "crowded": f"A node holding ≥{int(CROWDED_SHARE * 100)}% of its own stage — most of the pipeline piles up here, so if our judgement about it is wrong, most of the queue is wrong with it.",
             "stuck": "A stage that is itself the blockage — hiring never checked, hiring claim unbacked, or nobody found to ask.",
-            "ready": "Their own page backs the hiring AND there is someone we could write to.",
+            "ready": "Their own page backs the hiring, a fresher engineering role is open, AND there is someone we could write to.",
         },
     }
 
@@ -383,15 +403,18 @@ def company_detail(company_id: int) -> dict:
         jobs = session.exec(select(Job).where(Job.company_id == company_id)).all()
         people = session.exec(select(Contact).where(Contact.company_id == company_id)).all()
     # do-not-contact rows (namesakes, opt-outs) stay in the table for the record, never on the page
-    hidden = sum(1 for p in people if p.do_not_contact)
-    people = [p for p in people if not p.do_not_contact]
+    hidden = sum(1 for p in people if p.do_not_contact or p.quarantined)
+    # 2026-12-05 issue 3: a quarantined row is a page heading, not a person — kept, never shown
+    people = [p for p in people if not p.do_not_contact and not p.quarantined]
 
     from jobhunter import segments as seg
     from jobhunter.kg import hunt
 
     graph = hunt.why(f"company:{company_id}")
     reachable_ids = {p.id for p in _reachable(c, people)}
-    fresher = sum(1 for j in jobs if not j.is_senior)
+    # 2026-12-05 issue 1: a fresher role is one the posting says a fresher can take (fresher.py)
+    # 2026-12-05 issue 7: the check is a fresher ENGINEERING role, the same rule as the list's "ready"
+    fresher, _best = best_role(jobs)
     anywhere = sum(1 for j in jobs if j.remote_anywhere)
     hiring_ok = c.hiring_status in ("verified", "role_missing")
     checks = {
@@ -486,18 +509,21 @@ def company_detail(company_id: int) -> dict:
                 "id": j.id, "title": j.title, "location": j.location, "remote": j.remote,
                 "url": j.url, "source": j.source, "score": j.match_score,
                 "salary_min_lpa": j.salary_min_lpa, "salary_max_lpa": j.salary_max_lpa,
+                "pay_label": norm.pay_label(j.salary_min_lpa, j.salary_max_lpa),   # issue 5: never "₹106–106L"
                 "is_internship": j.is_internship, "stipend_inr_month": j.stipend_inr_month,
                 "is_senior": bool(j.is_senior), "remote_anywhere": bool(j.remote_anywhere),
+                "fresher": j.fresher or "unknown", "fresher_why": j.fresher_why,
                 "posted_at": j.posted_at.isoformat() if j.posted_at else None,
             }
-            # fresher roles first, then remote-from-anywhere, then by score
-            for j in sorted(jobs, key=lambda j: (j.is_senior, not j.remote_anywhere, -(j.match_score or 0)))
+            # fresher roles first, then level unknown, then not fresher; remote-anywhere, then score
+            for j in sorted(jobs, key=lambda j: (_FRESHER_ORDER.get(j.fresher or "unknown", 1),
+                                                 not j.remote_anywhere, -(j.match_score or 0)))
         ],
         "people": [
             {
                 "id": p.id, "name": p.name, "role": _clean_role(p.role), "role_class": p.role_class,
                 "label": roleclass.LABELS.get(p.role_class or "", p.role_class),
-                "rank": p.referral_rank, "email": p.email or p.email_unverified, "confidence": p.confidence,
+                "rank": p.referral_rank, "email": p.email, "confidence": p.confidence,
                 "affiliation": p.affiliation, "affiliation_evidence": p.affiliation_evidence,
                 "email_kind": p.email_kind,
                 "github": p.github, "linkedin": p.linkedin, "x_handle": p.x_handle,
@@ -547,18 +573,21 @@ def company_list(*, include_rejects: bool = False, include_overrated: bool = Fal
         scraped_all = len(companies)
         # Only the columns the list and _trust read — not the posting text and selection
         # JSON, ~100 MB resident on the 512 MB public instance (see build()).
-        jobs = session.exec(select(Job.company_id, Job.title, Job.is_senior, Job.match_score, Job.is_internship,
-                                   Job.remote_anywhere, Job.salary_min_lpa)).all()
+        jobs = session.exec(select(Job.company_id, Job.title, Job.is_senior, Job.fresher, Job.match_score, Job.is_internship,
+                                   Job.remote_anywhere, Job.salary_min_lpa, Job.selection_score)).all()
         contacts = session.exec(select(Contact)).all()
 
-    if not include_rejects:
-        # a company on a hand-picked list stays whatever the grade said (lists.py)
-        companies = [c for c in companies if (c.tier or "unknown") != "reject" or c.list_key]
-    if not include_overrated:
-        # overrated, quarantined, merged and below-the-pay-bar rows are hidden unless asked
-        # for; list rows only by the pay floor (india.py)
-        companies = [c for c in companies if (c.list_key and c.status != "below_pay_bar")
-                     or (not c.overrated and c.status is None)]
+    from jobhunter import metrics
+
+    if not include_rejects and not include_overrated:
+        # review issue 9: "tracked" has one definition, metrics.is_tracked — the Dashboard's too
+        companies = [c for c in companies if metrics.is_tracked(c)]
+    else:
+        if not include_rejects:
+            companies = [c for c in companies if (c.tier or "unknown") != "reject" or c.list_key]
+        if not include_overrated:
+            companies = [c for c in companies if (c.list_key and c.status != "below_pay_bar")
+                         or (not c.overrated and c.status is None)]
     # only complete companies are shown by default (guardrails.complete_bar, 2026-10-08):
     # website, a description that passes, hiring proof, a ready referrer with an address
     being_filled = sum(1 for c in companies if not c.complete)
@@ -589,10 +618,11 @@ def company_list(*, include_rejects: bool = False, include_overrated: bool = Fal
                 "family": fam,
                 "count": len(js),
                 # fresher roles first, then by score — a senior title is kept, not chased
-                "titles": [j.title for j in sorted(js, key=lambda j: (j.is_senior, -(j.match_score or 0)))[:6]],
+                "titles": [j.title for j in sorted(js, key=lambda j: (_FRESHER_ORDER.get(j.fresher or "unknown", 1),
+                                                                      -(j.match_score or 0)))[:6]],
                 "best_score": max((j.match_score or 0) for j in js) or None,
                 "internships": sum(1 for j in js if j.is_internship),
-                "fresher": sum(1 for j in js if not j.is_senior),
+                "fresher": sum(1 for j in js if j.fresher == "fresher"),
                 "anywhere": sum(1 for j in js if j.remote_anywhere),
             }
             for fam, js in sorted(families.items(), key=lambda kv: -len(kv[1]))
@@ -602,10 +632,17 @@ def company_list(*, include_rejects: bool = False, include_overrated: bool = Fal
         referrers = _reachable(c, cpeople)
         best = referrers[0] if referrers else None
         evidence, trust = _trust(c, cjobs)
+        n_eligible, top = best_role(cjobs)
+        top_score = (top.selection_score or 0) if top is not None else 0
 
         out.append({
             "id": c.id,
             "name": c.name,
+            # 2026-12-05 issue 7: the best fresher engineering role, and the rank it gives —
+            # priority × that role's score / 100, so a company with none ranks last, not first
+            "best_role": {"title": top.title, "score": top_score} if top is not None else None,
+            "eligible_roles": n_eligible,
+            "rank_score": round((c.priority_score or 0) * top_score / 100, 1),
             "trust": trust,
             "evidence": evidence,
             "pay_basis": c.pay_basis,
@@ -648,7 +685,7 @@ def company_list(*, include_rejects: bool = False, include_overrated: bool = Fal
             # the two things a company is actually made of, for our purposes
             "roles": {
                 "total": len(cjobs),
-                "fresher": sum(1 for j in cjobs if not j.is_senior),
+                "fresher": sum(1 for j in cjobs if j.fresher == "fresher"),
                 # the company says, in the posting, that it hires from any country
                 "anywhere": sum(1 for j in cjobs if j.remote_anywhere),
                 "internships": sum(1 for j in cjobs if j.is_internship),
@@ -660,10 +697,10 @@ def company_list(*, include_rejects: bool = False, include_overrated: bool = Fal
                 "best": {
                     "name": best.name, "role_class": best.role_class,
                     "label": roleclass.LABELS.get(best.role_class or "", best.role_class),
-                    "email": best.email or best.email_unverified, "confidence": best.confidence, "affiliation": best.affiliation,
+                    "email": best.email, "confidence": best.confidence, "affiliation": best.affiliation,
                 } if best else None,
             },
-            "ready": bool(referrers) and c.hiring_status in ("verified", "role_missing"),
+            "ready": ready_to_ask(c, cjobs, referrers),
             "complete": bool(c.complete),
             "missing": _missing(c),
         })
@@ -673,7 +710,9 @@ def company_list(*, include_rejects: bool = False, include_overrated: bool = Fal
     # best priority first (recently funded, hiring people like us, can pay); then what we
     # can trust, then remote-from-anywhere (the currency-gap thesis only pays there),
     # then fresher roles
+    # 2026-12-05 issue 7: ranked by priority × the best fresher engineering role's score
     out.sort(key=lambda r: (
+        -r["rank_score"],
         -(r["priority_score"] or 0),
         _TRUST_ORDER.get(r["trust"], 9),
         -(r["pay_power"]["score"] or 0),
@@ -792,6 +831,9 @@ def _reachable(c: Company, people: list[Contact]) -> list[Contact]:
     and its committers on freemail addresses are dropped too, since the same history is all
     that vouched for them. `kg audit` reports the same contradiction; this is where it bites.
     """
+    # review issue 9: the same people on every page — a quarantined heading or a do-not-contact
+    # person is never a lead (Sarvam read 18 leads on the Dashboard and 15 on its own page)
+    people = [p for p in people if not p.quarantined and not p.do_not_contact]
     domain = (c.domain or "").lower()
     # what the pages show (2026-10-30): a proved address or one set aside unproved — the sender
     # still mails only contact.email, which holds proved addresses alone
@@ -850,12 +892,14 @@ def build(*, include_rejects: bool = False, include_incomplete: bool = False) ->
         # Only the three columns the map reads. Whole Job rows carry the posting text and
         # the selection JSON, ~100 MB resident for the snapshot's 6,651 roles — on the
         # 512 MB public instance, the margin a cold start runs out of memory in.
-        jobs = session.exec(select(Job.company_id, Job.is_senior, Job.remote_anywhere)).all()
+        jobs = session.exec(select(Job.company_id, Job.is_senior, Job.remote_anywhere, Job.title, Job.fresher,
+                                   Job.selection_score)).all()
         contacts = session.exec(select(Contact)).all()
 
     if not include_rejects:
-        companies = [c for c in companies if (c.tier or "unknown") != "reject"
-                     and not c.overrated and c.status is None]
+        from jobhunter import metrics
+
+        companies = [c for c in companies if metrics.is_tracked(c)]   # one definition (issue 9)
     # the map shows complete companies by default (guardrails.complete_bar)
     being_filled = sum(1 for c in companies if not c.complete)
     if not include_incomplete:
@@ -876,7 +920,7 @@ def build(*, include_rejects: bool = False, include_incomplete: bool = False) ->
     for c in companies:
         cjobs = jobs_by.get(c.id, [])
         leads = _reachable(c, people_by.get(c.id, []))
-        fresher = sum(1 for j in cjobs if not j.is_senior)
+        fresher = best_role(cjobs)[0]   # fresher engineering roles (issue 7), not "not senior"
         anywhere = sum(1 for j in cjobs if j.remote_anywhere)
         hiring_ok = c.hiring_status in ("verified", "role_missing")
         # remote-from-India for foreign companies; on-site is fine in India (MOTIV §2)

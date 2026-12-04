@@ -617,6 +617,8 @@ def evidence_for(session, company: Company) -> dict:
             ppo, ppo_src = float(value), "salary"
             ppo_ev = f"{j.title}: {j.salary_raw}" if j.salary_raw else f"{j.title}: ₹{value:g} LPA"
     eng_roles = sum(1 for j in jobs if norm.title_relevant(j.title or ""))
+    from jobhunter import fresher as fr
+    eligible = [j for j in jobs if fr.eligible(j)]
     locations = " ; ".join(filter(None, [j.location for j in jobs[:40]]))
     remote = any(j.remote for j in jobs)
     return {
@@ -624,7 +626,9 @@ def evidence_for(session, company: Company) -> dict:
         "ppo_lpa": ppo, "ppo_evidence": ppo_ev, "ppo_source": ppo_src,
         "region": region_of(company.hq_region, locations, "remote" if remote else None),
         "jobs": len(jobs), "eng_roles": eng_roles,
-        "fresher": sum(1 for j in jobs if not j.is_senior),
+        "fresher": sum(1 for j in jobs if getattr(j, "fresher", None) == "fresher"),
+        "eligible": len(eligible),
+        "best_eligible": max(eligible, key=lambda j: j.selection_score or 0, default=None),
         "anywhere": sum(1 for j in jobs if j.remote_anywhere),
         "locations": locations,
         "stated": stated_pay(jobs),
@@ -709,6 +713,12 @@ def grade_company(session, company: Company) -> Grade:
         hiring_status=company.hiring_status,
         overrated=o,
     )
+    # 2026-12-05, review issue 7: tier 1/2 is a pay grade, but a company with no fresher
+    # engineering role has nothing to ask about — latch.bio was T1 on "AI Biologist" roles
+    if g.tier in (TIER1, TIER2) and not ev["eligible"]:
+        why = f"pays enough ({g.reason}) but no fresher engineering role is open"
+        g.checks.append(why)
+        g.tier, g.reason = PROSPECT, why
     off = _india_off_target(company, city, other, ev["anywhere"])
     if off and g.tier != REJECT:
         g.tier, g.reason = REJECT, off
@@ -773,7 +783,7 @@ def refresh_priority(*, dry_run: bool = False, batch: int = 200) -> dict:
     with get_session() as session:
         agg = {cid: (n, fr, an) for cid, n, fr, an in session.exec(
             select(Job.company_id, func.count(),
-                   func.sum(case((Job.is_senior == False, 1), else_=0)),   # noqa: E712
+                   func.sum(case((Job.fresher == "fresher", 1), else_=0)),   # said by the posting (fresher.py)
                    func.sum(case((Job.remote_anywhere == True, 1), else_=0)))  # noqa: E712
             .group_by(Job.company_id)).all()}
         locs: dict[int, list[str]] = {}

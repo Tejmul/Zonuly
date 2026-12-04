@@ -225,7 +225,8 @@ def find(company_id: int, *, max_pages: int = MAX_PAGES, fresh: bool = False) ->
                         break
             if matched_id is None:
                 for cid, cname in nameless:
-                    if email in patterns.candidates(cname, domain, None, limit=8):
+                    # the published address reads as this person's name (it was found, not built)
+                    if patterns.infer_all(email, cname):
                         matched_id = cid
                         break
             if matched_id is not None:

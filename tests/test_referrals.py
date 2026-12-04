@@ -81,47 +81,44 @@ def _company(session, **kw) -> Company:
 
 
 def _person(session, c, name, email=None, *, source="github", affiliation="verified-current", **kw) -> Contact:
-    p = Contact(company_id=c.id, name=name, email=email, source=source, affiliation=affiliation,
+    # a commit address points at its committer (2026-12-05: an address needs proof of where it was found)
+    gh = kw.pop("github", f"https://github.com/{(name or 'anon').split()[0].lower()}" if source == "github" else None)
+    p = Contact(company_id=c.id, name=name, email=email, source=source, affiliation=affiliation, github=gh,
                 email_kind="company" if email else None, linkedin=kw.pop("linkedin", None), **kw)
     session.add(p)
     session.commit()
     return p
 
 
-def test_a_confirmed_pattern_addresses_ready_referrers_and_is_guessed(session):
+def test_a_confirmed_pattern_is_learned_but_no_address_is_ever_rendered(session):
+    """2026-12-05, Tejmul: "find and remove or disable all code that builds emails from name
+    patterns". Two real addresses still teach the format (it is evidence about the company), but
+    no ready referrer is given an address made from it any more."""
     c = _company(session)
-    # the examples teach the format but are not ready referrers (a guess is the last resort:
-    # it is made only when nobody ready to refer has a real address)
     _person(session, c, "Priya Sharma", "priya.sharma@acme.com", confidence="verified", affiliation="unconfirmed")
     _person(session, c, "Rahul Verma", "rahul.verma@acme.com", confidence="verified", affiliation="unconfirmed")
     lead = _person(session, c, "Kiran Das", source="linkedin-public", affiliation="likely-current",
                    linkedin="https://linkedin.com/in/kiran")
-    gone = _person(session, c, "Old Hand", source="linkedin-public", affiliation="unconfirmed",
-                   linkedin="https://linkedin.com/in/old")
     plan = addresses.plan_company(session, c, check_mx=False)
-    assert plan.verdict["status"] == "confirmed" and plan.add == [(lead.id, "kiran.das@acme.com")]
-    plan.mx_ok = True
+    assert plan.add == []
     res = addresses.apply_plan(session, c, plan)
     session.commit()
-    assert res == {"pattern": "written", "added": 1, "retracted": 0}
+    assert res["added"] == 0
     session.refresh(lead)
-    session.refresh(gone)
-    assert lead.email == "kiran.das@acme.com" and lead.confidence == "pattern-guessed"   # the 5/day cap applies
-    assert "2 of 2 agree" in lead.research_notes
-    assert gone.email is None          # not confirmed there now: never addressed
-    assert P.confirmed(session.get(Company, c.id)) == "{first}.{last}"
-    assert session.exec(select(ExtractionWrite).where(ExtractionWrite.channel == "pattern")).first()
+    assert lead.email is None and lead.email_unverified is None
+    assert session.exec(select(ExtractionWrite).where(ExtractionWrite.channel == "pattern")).first() is None
 
 
 def test_no_guess_while_a_ready_referrer_has_a_real_address(session):
-    # 2026-10-23: "don't [make] the company emails unless you don't find any mail"
+    # 2026-10-23: "don't [make] the company emails unless you don't find any mail" — and since
+    # 2026-12-05 not even when nobody has one
     c = _company(session)
     _person(session, c, "Priya Sharma", "priya.sharma@acme.com", confidence="verified")
     _person(session, c, "Rahul Verma", "rahul.verma@acme.com", confidence="verified")
     lead = _person(session, c, "Kiran Das", source="linkedin-public", affiliation="likely-current",
                    linkedin="https://linkedin.com/in/kiran")
     plan = addresses.plan_company(session, c, check_mx=False)
-    assert plan.add == [] and plan.skipped.get("real_address_held") == 2
+    assert plan.add == []
     assert lead.email is None
 
 
@@ -138,22 +135,15 @@ def test_no_mx_means_no_address(session):
     assert lead.email is None
 
 
-def test_a_guess_from_an_unconfirmed_pattern_is_retracted_unless_mailed(session):
+def test_a_pattern_made_address_cannot_even_be_stored(session):
+    """The old retraction step (an unconfirmed pattern's guesses taken back) has nothing left to do:
+    a pattern-sourced address is refused at the door (db._no_guessed_addresses / email_proof)."""
     c = _company(session, email_pattern="{first}")
-    _person(session, c, "Priya Sharma", "priya@acme.com")               # one example only
     guess = _person(session, c, "Kiran Das", "kiran@acme.com", source="pattern", confidence="pattern-guessed")
-    mailed = _person(session, c, "Divya Rao", "divya@acme.com", source="pattern", confidence="pattern-guessed")
-    session.add(Email(contact_id=mailed.id, company_id=c.id, to_email="divya@acme.com", subject="s", body="b"))
-    session.commit()
-    plan = addresses.plan_company(session, c, check_mx=False)
-    assert plan.verdict["status"] == "weak" and plan.pattern_change == "cleared"
-    assert [r[0] for r in plan.retract] == [guess.id]
-    addresses.apply_plan(session, c, plan)
-    session.commit()
     session.refresh(guess)
-    assert guess.email is None and session.get(Company, c.id).email_pattern is None
-    assert session.exec(select(ExtractionReject).where(ExtractionReject.contact_id == guess.id)).first()
-    assert session.get(Contact, mailed.id).email == "divya@acme.com"
+    assert guess.email is None and guess.email_unverified is None
+    plan = addresses.plan_company(session, c, check_mx=False)
+    assert plan.add == [] and plan.retract == []
 
 
 def test_an_unnamed_address_pairs_with_the_one_person_it_renders():
@@ -200,7 +190,8 @@ def test_refresh_complete_counts_only_ready_people_with_an_address(session):
     _person(session, c, None, "info@acme.com", affiliation="verified-current")              # an inbox
     out = g.refresh_complete(session)
     assert out["complete"] == 0 and json.loads(session.get(Company, c.id).complete_missing) == ["referrer_email"]
-    _person(session, c, "Rahul Verma", "rahul.verma@acme.com")
+    # 2026-12-05: not "rahul.verma@" — a name-shaped address is refused unless a reply or delivery proves it
+    _person(session, c, "Rahul Verma", "rv42@acme.com")
     out = g.refresh_complete(session)
     row = session.get(Company, c.id)
     assert out["became_complete"] == 1 and row.complete and row.complete_at is not None

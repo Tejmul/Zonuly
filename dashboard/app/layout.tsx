@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Azeret_Mono, Bricolage_Grotesque, Inter_Tight } from "next/font/google";
 import "./globals.css";
+import { StaleBanner } from "@/components/stale-banner";
 
 // Display: a variable grotesque with actual opinions in its letterforms, used only at
 // headline sizes so its character reads without shouting.
@@ -32,7 +33,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       </head>
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        {/* review issue 11: on every page when the data is more than a day old */}
+        <StaleBanner />
+        {children}
+      </body>
     </html>
   );
 }

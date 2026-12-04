@@ -74,7 +74,7 @@ PREWARM = (
     "/api/graph/map?view=pipeline",
     "/api/graph/map?view=project",
     "/api/jobs?sort=recent&limit=500",
-    "/api/lists/india-star",
+    "/api/lists/india-star?page=1&per=50&q=&city=all&pay=all",
     "/api/leads",
     "/api/leads?source=all&city=all&who=ready&offset=0&limit=50",
     "/api/companies?include_incomplete=true&has_contacts=false&sort=score&limit=40",

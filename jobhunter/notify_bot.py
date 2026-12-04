@@ -609,9 +609,9 @@ def execute(cmds: list[tuple[str, list[int]]]) -> list[str]:
     for verb, ids in cmds:
         try:
             if verb in ("approve", "reject"):
-                fn = sender.approve if verb == "approve" else sender.reject
                 for i in ids:
-                    r = fn(i)
+                    # your own reply to the bot is a human approval of that numbered draft (issue 12)
+                    r = sender.approve(i, by="human") if verb == "approve" else sender.reject(i)
                     out.append(f"{verb} #{i}: {'done' if not r.get('error') else 'NOT done — ' + r['error']}")
             elif verb == "pause":
                 set_paused(True)

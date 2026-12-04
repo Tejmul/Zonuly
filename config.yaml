@@ -1018,8 +1018,14 @@ outreach:
     per_company: 3        # cold mails into one target company a day
     asks_per_company: 25  # 2026-10-26: a company stays in the circle until this many of its engineers are asked
     min_ready: 2          # engineers with a real address a company needs to be a target
+  # 2026-12-05, review issue 12: who approves. manual = nothing is sent until you click Approve on
+  # that exact draft (the rules may only reject); auto = the rules approve (autoreview, below).
+  # Both modes refuse a quarantined name, an unproved address, a non-fresher role and a company
+  # description marked missing (jobhunter/outreach/review_mode.py). ZONULY_REVIEW_MODE overrides.
+  review_mode: manual
   # 2026-10-26, Tejmul: "remove the approval gate and claude will approve from now on" — cold drafts
-  # are approved or rejected by rules (jobhunter/outreach/autoreview.py), every verdict in logs/autoreview.log
+  # are approved or rejected by rules (jobhunter/outreach/autoreview.py), every verdict in logs/autoreview.log.
+  # Since 2026-12-05 it approves only when review_mode is auto.
   autoreview:
     enabled: true
     start: "2026-10-26T19:00"   # nothing approved during today's send window ("today is ok")
@@ -1158,6 +1164,9 @@ tick:
 n8n:
   timeout_seconds: 15
 api:
+  # 2026-12-05: OFF while the review fixes and the email cleanup run (Tejmul's briefs). Set back to
+  # true (or delete this line) and restart `run.py serve` to bring the daily scrape + reply poll back.
+  scheduler: false
   host: 127.0.0.1
   port: 8000
   cors_origins:

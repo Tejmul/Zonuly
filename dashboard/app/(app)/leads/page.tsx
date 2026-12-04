@@ -122,7 +122,8 @@ export default function LeadsPage() {
       <section className="plate mb-4 grid grid-cols-1 divide-line sm:grid-cols-3 sm:divide-x">
         <Stat label={who === "ready" ? "Ready referrers" : "Leads found"} value={counts?.total ?? 0} hero hint={scope} />
         <Stat label="From LinkedIn" value={counts?.linkedin ?? 0} hint="public search results, headline names the company" />
-        <Stat label="With an address" value={counts?.with_email ?? 0} hint="see the label on each" />
+        <Stat label="With a proved address" value={counts?.people_with_address ?? counts?.with_email ?? 0}
+          hint={`everyone · ${(counts?.with_email ?? 0).toLocaleString()} in this view`} />
       </section>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">

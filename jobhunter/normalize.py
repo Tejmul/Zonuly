@@ -409,7 +409,7 @@ def _parse_one(text: str) -> Salary:
                 return Salary(round(lo, 1), round(hi, 1), cur, m.group(0).strip()[:120])
             if lo or hi:
                 v = lo or hi
-                return Salary(round(v, 1), round(v, 1), cur, m.group(0).strip()[:120])
+                return _one_sided(round(v, 1), cur, m.group(0).strip()[:120], win, m)
 
         for m in _MONEY.finditer(win):
             if not (m.group("cur") or m.group("unit") or m.group("curafter")):
@@ -420,8 +420,40 @@ def _parse_one(text: str) -> Salary:
             cur = _currency_of(m.group("cur") or m.group("curafter"), win)
             v = _annual_lpa(n, m.group("unit"), cur, period)
             if v:
-                return Salary(round(v, 1), round(v, 1), cur, m.group(0).strip()[:120])
+                return _one_sided(round(v, 1), cur, m.group(0).strip()[:120], win, m)
     return Salary()
+
+
+#: 2026-12-05, review issue 5: "up to $150K" and "from $100,000" were stored as min == max, so the
+#: page showed a ceiling or a floor as an exact figure. A single figure keeps only the side it states.
+_UP_TO = re.compile(r"(up\s*to|upto|max(?:imum)?|not more than|no more than|capped at|≤|<=)\s*[:~]?\s*$", re.I)
+_FROM = re.compile(r"(from|starting(?:\s+at)?|starts?\s+at|min(?:imum)?|at least|no less than|≥|>=)\s*[:~]?\s*$", re.I)
+
+
+def _one_sided(v: float, cur: str, raw: str, win: str, m: re.Match) -> Salary:
+    """One figure: a ceiling ("up to $150K"), a floor ("from $100K", "$100K+"), or exact ($120K)."""
+    before = win[max(0, m.start() - 30):m.start()]
+    after = win[m.end():m.end() + 3]
+    if _UP_TO.search(before):
+        return Salary(None, v, cur, f"up to {raw}"[:120])
+    if _FROM.search(before) or after.lstrip().startswith("+") or raw.rstrip().endswith("+"):
+        return Salary(v, None, cur, f"from {raw}"[:120] if not raw.rstrip().endswith("+") else raw)
+    return Salary(v, v, cur, raw)
+
+
+# ZONULY ▸ pay · salary ▸ filtering · normalization · dedup fingerprint · salary ▸ normalize.pay_label(): The pay a page shows: "₹106L", "₹106–158L", "up to ₹132L", "from ₹88L", or None.
+def pay_label(min_lpa: float | None, max_lpa: float | None) -> str | None:
+    """The pay a page shows (2026-12-05, issue 5): one value when min and max agree ("₹106L", never
+    "₹106–106L"), a range when they differ, "up to" / "from" when only one bound is known."""
+    lo = round(min_lpa) if min_lpa is not None else None
+    hi = round(max_lpa) if max_lpa is not None else None
+    if lo is None and hi is None:
+        return None
+    if lo is not None and hi is not None:
+        if lo > hi:
+            lo, hi = hi, lo
+        return f"₹{lo}L" if lo == hi else f"₹{lo}–{hi}L"
+    return f"up to ₹{hi}L" if lo is None else f"from ₹{lo}L"
 
 
 # ---------------------------------------------------------------- LLM fallback

@@ -213,6 +213,33 @@ def _inbox_for(session, email: Email, parent: Email | None, want: str | None, gu
     return max(pool, key=lambda b: inboxes.left_today(session, b))
 
 
+# ZONULY ▸ email verification · email sending ▸ outreach · email ▸ sender.found_problem(): Why this mail's address may not be written to: removed, not the contact's proved address, or no proof.
+def found_problem(session, email: Email) -> str | None:
+    """Why this mail's address may not be written to, or None. The address must be the contact's
+    `email` (the proved field), with email_source page | github | provider | replied and a proof
+    URL, and must not be on the removed-address blocklist (db.EmailRemoved)."""
+    from sqlmodel import select as _select
+
+    from jobhunter import email_proof
+    from jobhunter.db import EmailRemoved, address_delivered
+
+    to = email_proof.norm(email.to_email)
+    if not to:
+        return "no recipient address"
+    if session.exec(_select(EmailRemoved.id).where(EmailRemoved.address == to).limit(1)).first() is not None:
+        return "address was removed (no proof of where it was found)"
+    contact = session.get(Contact, email.contact_id) if email.contact_id else None
+    if contact is None or email_proof.norm(contact.email) != to:
+        return "address is not this contact's proved address"
+    if (contact.email_source or "") not in email_proof.ALLOWED_SOURCES or not (contact.email_proof_url or "").strip():
+        return "address has no proof of where it was found"
+    shape = email_proof.name_shaped(to, contact.name)
+    if shape and contact.email_source != "replied" and contact.email_verified_by != "delivered" \
+            and not address_delivered(session, to):
+        return f"address is the person's name in a pattern ({shape}), never proved by a reply or a delivery"
+    return None
+
+
 # ZONULY ▸ email verification · email sending ▸ outreach · email ▸ sender.send_email(): Send one approved email. Refuses if the cap is hit or we're outside the send window.
 def send_email(email_id: int, *, ignore_window: bool = False, inbox: str | None = None) -> dict:
     """Send one approved email. Refuses if the cap is hit or we're outside the send window.
@@ -256,6 +283,32 @@ def send_email(email_id: int, *, ignore_window: bool = False, inbox: str | None 
         if proof is None or proof.verdict != "safe":
             email.status = "failed"
             email.error = "address not proved real (check-if-email-exists) — not sent"
+            session.add(email)
+            session.commit()
+            return {"error": email.error, "email_id": email_id}
+        # second net (2026-12-05): the address must still be the contact's mailable one and carry
+        # proof of where it was found — never a removed, blocklisted or source-less address
+        why = found_problem(session, email)
+        if why:
+            email.status = "failed"
+            email.error = f"{why} — not sent"
+            session.add(email)
+            session.commit()
+            return {"error": email.error, "email_id": email_id}
+        # review issue 12 (2026-12-05): who approved it, and the lead checks every mode keeps
+        from jobhunter.outreach import review_mode
+
+        why = review_mode.approval_problem(email)
+        if why:
+            # back to the queue for your Approve — a rules approval never sends in manual mode
+            email.status, email.error, email.approved_by, email.approved_hash = "draft", why, None, None
+            session.add(email)
+            session.commit()
+            return {"error": why, "email_id": email_id}
+        why = review_mode.lead_problem(session, email)
+        if why:
+            email.status = "failed"
+            email.error = f"{why} — not sent"
             session.add(email)
             session.commit()
             return {"error": email.error, "email_id": email_id}
@@ -619,8 +672,12 @@ def send_approved(limit: int | None = None, *, ignore_window: bool = False, stag
 
 
 # ZONULY ▸ email verification · email drafting · review gate · email sending ▸ outreach · email ▸ sender.approve(): Approve a draft, optionally with the user's edits from the review queue.
-def approve(email_id: int, *, subject: str | None = None, body: str | None = None) -> dict:
-    """Approve a draft, optionally with the user's edits from the review queue."""
+def approve(email_id: int, *, subject: str | None = None, body: str | None = None, by: str | None = None) -> dict:
+    """Approve a draft, optionally with the user's edits from the review queue.
+
+    `by="human"` is your own Approve (the Queue, the notify bot): it records approved_by="human"
+    and the hash of this exact draft, which manual review mode requires (review_mode.py, issue 12).
+    The rules call this without `by` and write their own approved_by."""
     init_db()
     with get_session() as session:
         email = session.get(Email, email_id)
@@ -647,6 +704,13 @@ def approve(email_id: int, *, subject: str | None = None, body: str | None = Non
         email.status = "approved"
         email.approved_at = utcnow()
         email.error = None
+        from jobhunter.outreach import review_mode
+
+        if by == review_mode.HUMAN:
+            email.approved_by = review_mode.HUMAN
+            email.approved_hash = review_mode.draft_hash(email.to_email, email.subject, email.body)
+        else:
+            email.approved_hash = None
         session.add(email)
         session.commit()
     return {"approved": True, "email_id": email_id}

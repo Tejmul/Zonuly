@@ -121,8 +121,10 @@ async def discover_for_company(company_id: int, *, max_contacts: int = MAX_PER_C
                         "confidence": "scraped",
                         "is_recruiter": c.is_recruiter,
                         # named next to an address on their own site: the company says so
-                        "team_page": website if c.name else None,
-                        "published_at": website, "name_source": "page" if c.name else None,
+                        "team_page": (c.page or website) if c.name else None,
+                        "published_at": c.page or website, "name_source": "page" if c.name else None,
+                        # the proof of where it was found (email_proof.derive reads this line)
+                        "verify_note": f"address published at {c.page or website}",
                     }
                 )
                 stats["site"] += 1
@@ -153,22 +155,9 @@ async def discover_for_company(company_id: int, *, max_contacts: int = MAX_PER_C
                     )
                     stats["hunter"] += 1
 
-        # ---- 5. (off) filling gaps by pattern made addresses nobody ever saw; they bounced and
-        # got the Gmail blocked. 2026-10-30, Tejmul: never again — a lead without a found,
-        # proved address stays without one (contacts/reacher.py, db._only_verified_addresses).
-        if False:
-            for p in nameless:
-                cands = patterns.candidates(p["name"], domain, pattern)
-                if not cands:
-                    continue
-                email, verdict = verify.best_candidate(cands)
-                if email:
-                    p["email"] = email
-                    p["confidence"] = verdict.confidence if verdict else "pattern-guessed"
-                    p["smtp"] = p["confidence"]
-                    p["source"] = "pattern"
-                    p["verify_note"] = verdict.reason if verdict else ""
-                    stats["pattern"] += 1
+        # ---- 5. (removed 2026-12-05) filling gaps by name pattern made addresses nobody ever saw;
+        # they bounced and got the Gmail blocked (2026-10-30). A lead without a found, proved
+        # address stays without one — db._no_unproved_source refuses anything else at the door.
 
     # ---- persist, every row through the guardrails (name, address, affiliation)
     from jobhunter import guardrails

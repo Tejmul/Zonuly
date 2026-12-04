@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { A, C, Callout, Defs, Doc, H2, Lead, P, Step, Steps } from "@/components/docs/prose";
+import { ReviewModeRefusals, ReviewModeSentence } from "@/components/review-mode";
 
 export const metadata: Metadata = { title: "Drafting & the review gate" };
 
@@ -8,8 +9,7 @@ export default function Outreach() {
     <Doc slug="outreach">
       <Lead>
         Each email is written for one person, about one role, from evidence — and then <strong>has to pass the review
-        gate</strong>. Since 26 Oct 2026 the gate is run by written rules (<C>jobhunter/outreach/autoreview.py</C>): every
-        draft is approved or rejected, with its reason. No code path sends an unapproved email.
+        gate</strong>. <ReviewModeSentence /> <ReviewModeRefusals /> No code path sends an unapproved email.
       </Lead>
 
       <H2>Who gets an email</H2>

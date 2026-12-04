@@ -40,10 +40,14 @@ for the visual.
   and orchestration, FINAL-PLAN.md. The graph encodes the decisions as `decision:d1`…`decision:d21`.
 - **No Ollama, no local model.** It has wrecked the machine. Models are OpenRouter aliases behind a ledger.
 - **Nothing is built without a numbered approval** (FINAL-PLAN-V3 §14).
-- Never cut: the review gate, the send cap, the confidence labels (`guarantee:*` nodes). Since
-  2026-10-26 the review gate is run by rules, not clicks (`jobhunter/outreach/autoreview.py`, on Tejmul's
-  instruction): every cold draft is approved or rejected with its reason in `logs/autoreview.log`. Each
-  session, read that log's rejections and fix the stage that produced them — that is the loop.
+- Never cut: the review gate, the send cap, the confidence labels (`guarantee:*` nodes). **Who approves
+  is `outreach.review_mode`** (2026-12-05, review issue 12; `jobhunter/outreach/review_mode.py`):
+  `manual` (the default) — nothing sends until Tejmul clicks Approve on that exact draft (approved_by
+  "human" + a hash of the draft); `auto` — the rules approve, as from 2026-10-26 to 2026-12-05
+  (`jobhunter/outreach/autoreview.py`). The rules reject in either mode, every verdict in
+  `logs/autoreview.log`; each session, read its rejections and fix the stage that produced them — that is
+  the loop. Both modes refuse a quarantined name, an unproved address, a non-fresher role and a company
+  whose description is marked missing. Do not switch to auto unless he says so.
 - **Never guess an email address. Ever.** (2026-10-30: guessed addresses were mailed, bounced, and
   Gmail blocked the inbox.) An address goes on a lead only when check-if-email-exists
   (`tools/reacher/`, `jobhunter/contacts/reacher.py`) proves it `safe`, it was delivered to, or the
@@ -55,6 +59,12 @@ for the visual.
   search address counts as proved only when the vendor's SMTP check says valid + deliverable + not
   catch-all (`best_email` "verified"); one that is only on the person's profile is "published" and
   stays unproved (`linkedin_public._prove` writes the proof before the contact is saved).
+  **Since 2026-12-05 a name-shaped address is refused even with that SMTP pass** (*"i see the guessed
+  mails are not removed firstname.lastname@company.com … remove them"*, option "All name-shaped,
+  everywhere"): first.last@, flast@, first@ … of the person's own name stays only when they replied
+  from it or mail to it was delivered (`email_proof.name_shaped`, `db.address_delivered`). Every stored
+  address carries `email_source` (page | github | provider | replied) + `email_proof_url`; removed
+  addresses sit in `email_removed`, which is also the blocklist; SQLite triggers enforce both.
 - **Focus: remote first, India second** (2026-11-13, `focus.remote_first` in config.yaml; was Bengaluru +
   Hyderabad only since 10-31). *"in India getting 50 lpa is tough while … in remote it may be around 50k $"*.
   A remote target (`jobhunter/remote.py`) is a company with a posting he can do **remotely from India**
