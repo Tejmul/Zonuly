@@ -250,6 +250,11 @@ def _setup_logging(verbose: bool = False) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("googleapiclient").setLevel(logging.WARNING)
+    # 2026-12-06 (WP2): every line logged inside a run carries " [run <id> <source>]" — the same
+    # number a scrape_run row's error_sample starts with, so one leads straight to the other
+    from jobhunter import runs
+
+    runs.install_log_tags()
 
 
 # ZONULY ▸ cli entry point ▸ cli entry point ▸ run._echo(): Print data as indented JSON.
@@ -297,6 +302,32 @@ def doctor() -> None:
 
     typer.echo("")
     _echo(matcher.counts())
+
+
+@app.command(name="health")
+def health_cmd(as_json: bool = typer.Option(False, "--json", help="the whole verdict as JSON"),
+               probes: bool = typer.Option(True, help="also run the watchdog's live probes (stuck job, DB lock)")) -> None:
+    """Is ZoNuLy healthy? Every source's verdict from scrape_run, then the pipeline checks (health.py)."""
+    _setup_logging()
+    from jobhunter import health
+    from jobhunter.db import get_session, init_db
+
+    init_db()
+    with get_session() as s:
+        v = health.evaluate(s, probes=probes)
+    if as_json:
+        _echo(v)
+        return
+    dot = {"red": "RED  ", "amber": "AMBER", "green": "ok   ", "grey": "--   "}
+    typer.echo(f"overall: {v['overall'].upper()}   sources: {v['counts']}")
+    for b in v["broken"]:
+        typer.echo(f"  {dot[b['status']]} {b['what']}: {b['why']}" + (f"\n         -> {b['fix']}" if b.get("fix") else ""))
+    typer.echo("")
+    for src in v["sources"]:
+        typer.echo(f"  {dot[src['status']]} {src['source']:<32} runs 7d {src['runs_7d']:>4}  new 7d {src['new_items_7d']:>6}  "
+                   f"first-found cos 7d {src['unique_companies_7d']:>4}  avg {src['avg_duration_s'] or 0:>7}s")
+    for c in v["pipeline"]:
+        typer.echo(f"  {dot[c['status']]} {c['title']}")
 
 
 # ZONULY ▸ cli entry point ▸ cli entry point ▸ run.profile(): Parse the resume into profile.json.

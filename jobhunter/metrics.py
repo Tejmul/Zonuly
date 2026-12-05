@@ -154,7 +154,185 @@ def all_metrics(session) -> dict[str, int]:
     }
 
 
+# ------------------------------------------------------------------ runs and the funnel (2026-12-06, WP2)
+#
+# Monitoring reads these, never its own SQL: what each source did (scrape_run), what it found
+# first (company.first_seen_*), and how far companies get down the pipeline.
+
+def new_companies_since(session, since) -> int:
+    """Company rows first seen at or after `since` (a backfilled first-seen date is old, so it never counts)."""
+    from jobhunter.db import Company
+
+    return session.exec(select(func.count()).select_from(Company).where(
+        col(Company.first_seen_at) >= since, col(Company.first_seen_backfilled).is_not(True))).one()
+
+
+def unique_companies_by_source(session, since) -> dict[str, int]:
+    """first_seen_source -> companies it found first since `since`. Each company counts for exactly
+    one source, so the shares add up to 100% — the number every source is judged by."""
+    from jobhunter.db import Company
+
+    rows = session.exec(select(Company.first_seen_source, func.count()).where(
+        col(Company.first_seen_at) >= since, col(Company.first_seen_backfilled).is_not(True))
+        .group_by(Company.first_seen_source)).all()
+    return {(src or "unknown"): n for src, n in rows}
+
+
+def run_stats(session, since, *, source: str | None = None) -> dict[str, dict]:
+    """source -> its runs since `since`: counts by status, items fetched / new / updated, companies
+    admitted / first found, errors, average duration, and the newest run (scrape_run)."""
+    from jobhunter.db import ScrapeRun
+
+    q = select(ScrapeRun).where(col(ScrapeRun.started_at) >= since)
+    if source:
+        q = q.where(ScrapeRun.source == source)
+    out: dict[str, dict] = {}
+    for r in session.exec(q.order_by(ScrapeRun.started_at)).all():
+        d = out.setdefault(r.source, {"kind": r.kind, "runs": 0, "ok": 0, "partial": 0, "failed": 0, "skipped": 0,
+                                      "running": 0, "fetched": 0, "new_items": 0, "updated_items": 0,
+                                      "admitted_companies": 0, "unique_admitted_companies": 0, "errors": 0,
+                                      "_dur": [], "last_started_at": None, "last_status": None})
+        d["runs"] += 1
+        d[r.status] = d.get(r.status, 0) + 1
+        for k in ("fetched", "new_items", "updated_items", "admitted_companies", "unique_admitted_companies", "errors"):
+            d[k] += int(getattr(r, k) or 0)
+        if r.duration_s is not None and r.status != "skipped":
+            d["_dur"].append(r.duration_s)
+        d["last_started_at"], d["last_status"], d["kind"] = r.started_at, r.status, r.kind
+    for d in out.values():
+        dur = d.pop("_dur")
+        d["avg_duration_s"] = round(sum(dur) / len(dur), 1) if dur else None
+    return out
+
+
+def new_items_by_day(session, since, *, source: str | None = None) -> dict[str, dict[str, int]]:
+    """source -> {YYYY-MM-DD (UTC): new items that day} — the sparklines."""
+    from jobhunter.db import ScrapeRun
+
+    day = func.substr(ScrapeRun.started_at, 1, 10)
+    q = select(ScrapeRun.source, day, func.sum(ScrapeRun.new_items)).where(col(ScrapeRun.started_at) >= since)
+    if source:
+        q = q.where(ScrapeRun.source == source)
+    out: dict[str, dict[str, int]] = {}
+    for src, d, n in session.exec(q.group_by(ScrapeRun.source, day)).all():
+        out.setdefault(src, {})[str(d)] = int(n or 0)
+    return out
+
+
+def last_export(session, since=None):
+    """The newest export run that wrote a file (scrape_run kind=export, not skipped), or None."""
+    from jobhunter.db import ScrapeRun
+
+    q = select(ScrapeRun).where(ScrapeRun.kind == "export", col(ScrapeRun.status).in_(("ok", "partial")))
+    if since is not None:
+        q = q.where(col(ScrapeRun.started_at) >= since)
+    return session.exec(q.order_by(col(ScrapeRun.started_at).desc()).limit(1)).first()
+
+
+def _pay_floor_lpa() -> float:
+    """The global pay floor (USD a year, brief §0: ~$24K) in ₹ LPA, for postings stored in LPA."""
+    from jobhunter import CONFIG
+
+    t = CONFIG.get("targeting") or {}
+    floor_usd = float(((t.get("pay_usd") or {}).get("floor")) or 24000)
+    usd_inr = float((CONFIG.get("search") or {}).get("usd_to_inr") or 88)
+    return floor_usd * usd_inr / 100000
+
+
+def new_high_pay_companies(session, since, limit: int = 20) -> list[dict]:
+    """Companies first seen since `since` whose best stated pay reaches the target (~$50K a year,
+    targeting.pay_usd.target), or, in Bengaluru / Hyderabad, the ₹20 LPA proof — best pay first.
+    Provisional until WP4 stores pay in USD: postings are read from their ₹ LPA figure."""
+    from jobhunter import CONFIG, india
+    from jobhunter.db import Company, Job
+
+    t = CONFIG.get("targeting") or {}
+    usd_inr = float((CONFIG.get("search") or {}).get("usd_to_inr") or 88)
+    target_lpa = float(((t.get("pay_usd") or {}).get("target")) or 50000) * usd_inr / 100000
+    cos = session.exec(select(Company).where(col(Company.first_seen_at) >= since,
+                                             col(Company.first_seen_backfilled).is_not(True))).all()
+    if not cos:
+        return []
+    ids = [c.id for c in cos]
+    best = dict(session.exec(select(Job.company_id, func.max(Job.salary_max_lpa))
+                             .where(col(Job.company_id).in_(ids)).group_by(Job.company_id)).all())
+    out = []
+    for c in cos:
+        lpa = float(best.get(c.id) or 0)
+        india_ok = (c.city or "").strip().lower() in ("bengaluru", "bangalore", "hyderabad") and india.pay_proved(c)[0]
+        if lpa >= target_lpa or india_ok:
+            out.append({"id": c.id, "name": c.name, "best_pay_lpa": lpa or c.ppo_lpa,
+                        "best_pay_usd": round(lpa * 100000 / usd_inr) if lpa else None,
+                        "first_seen_source": c.first_seen_source, "first_seen_at": c.first_seen_at})
+    out.sort(key=lambda r: -(r["best_pay_lpa"] or 0))
+    return out[:limit]
+
+
+#: (key, label, provisional note) — provisional steps change definition when WP4 / WP6 land.
+FUNNEL_STEPS = (
+    ("discovered", "Discovered", None),
+    ("filled", "Filled (website + description)", None),
+    ("scored", "Scored", None),
+    ("fresher_role", "Fresher engineering role open", None),
+    ("india_eligible", "Can hire from India", "until WP4: a fresher role remote-from-India, or a Bengaluru/Hyderabad company"),
+    ("pay_ok", "Pay ≥ floor", "until WP4: a stated band ≥ the floor, or the India ₹20 LPA proof"),
+    ("proved_contact", "Proved contact", None),
+    ("in_csv", "In a CSV batch", None),
+    ("applied", "Applied", "until WP6: a role marked applied (job.status)"),
+    ("referral_asked", "Referral asked", "someone there was mailed, by the pipeline or by Tejmul"),
+)
+
+
+def funnel(session) -> list[dict]:
+    """The pipeline as nested company sets, each step a subset of the one before:
+    discovered → filled → scored → fresher role open → India-eligible → pay ≥ floor → proved contact
+    → in a CSV → applied → referral asked. Each step: count and the drop-off from the step before."""
+    from jobhunter import fresher, india, normalize
+    from jobhunter.db import Company, CsvBatchContact, Email, Job
+
+    focus = {"bengaluru", "bangalore", "hyderabad"}
+    cos = {c.id: c for c in session.exec(select(Company)).all()}
+    tracked = {i for i, c in cos.items() if is_tracked(c)}
+    steps: dict[str, set[int]] = {"discovered": set(cos)}
+    steps["filled"] = {i for i in tracked if (cos[i].website or "").strip() and (cos[i].description or "").strip()}
+    steps["scored"] = {i for i in steps["filled"] if cos[i].priority_score is not None}
+    jobs = session.exec(select(Job).where(Job.fresher == "fresher", col(Job.company_id).in_(steps["scored"]))).all()
+    elig = [j for j in jobs if fresher.eligible(j) and j.status != "ignored"]
+    steps["fresher_role"] = {j.company_id for j in elig}
+    remote = {j.company_id for j in elig if normalize.remote_from_india(j.location, j.description)}
+    steps["india_eligible"] = {i for i in steps["fresher_role"]
+                               if i in remote or (cos[i].city or "").strip().lower() in focus}
+    floor = _pay_floor_lpa()
+    best: dict[int, float] = {}
+    for j in elig:
+        if j.salary_max_lpa:
+            best[j.company_id] = max(best.get(j.company_id, 0.0), float(j.salary_max_lpa))
+    steps["pay_ok"] = {i for i in steps["india_eligible"]
+                       if best.get(i, 0.0) >= floor
+                       or ((cos[i].city or "").strip().lower() in focus and india.pay_proved(cos[i])[0])}
+    with_addr = set(address_counts_by_company(session))
+    steps["proved_contact"] = steps["pay_ok"] & with_addr
+    batched = set(session.exec(select(Contact.company_id).join(
+        CsvBatchContact, CsvBatchContact.contact_id == Contact.id)).all())
+    steps["in_csv"] = steps["proved_contact"] & batched
+    applied = set(session.exec(select(Job.company_id).where(Job.status == "applied")).all())
+    steps["applied"] = steps["in_csv"] & applied
+    asked = set(session.exec(select(Contact.company_id).where(col(Contact.mailed_by_tejmul_at).is_not(None))).all())
+    asked |= set(session.exec(select(Email.company_id).where(
+        col(Email.status).in_(("sent", "replied")))).all())
+    steps["referral_asked"] = steps["applied"] & asked
+    out, prev = [], None
+    for key, label, note in FUNNEL_STEPS:
+        n = len(steps[key])
+        out.append({"key": key, "label": label, "count": n, "provisional": note,
+                    "drop_pct": (round(100 * (1 - n / prev), 1) if prev else None)})
+        prev = n
+    return out
+
+
 __all__ = ["HAS_ADDRESS", "IS_PERSON", "TRACKED", "address_counts_by_company", "all_metrics",
            "companies_being_filled", "companies_complete", "companies_scraped_all", "companies_tracked",
            "companies_with_address", "has_address", "is_tracked", "people_total", "people_with_address", "referrals",
-           "ready_referrers", "shown_address", "verified_addresses"]
+           "ready_referrers", "shown_address", "verified_addresses",
+           "FUNNEL_STEPS", "funnel", "last_export", "new_companies_since", "new_high_pay_companies", "new_items_by_day", "run_stats",
+           "unique_companies_by_source"]

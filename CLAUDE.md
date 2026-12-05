@@ -137,6 +137,19 @@ for the visual.
   automating one breaks Slack's terms and the no-personal-accounts rule. The module finds the rooms;
   Tejmul joins them by hand. A channel with a **public** job feed is then scrapeable like any other
   source, in `jobhunter/scrapers/`, not here.
+- **The December upgrade brief is the current plan** (2026-12-06, `system docs/UPGRADE-BRIEF-2026-12.md`,
+  `decision:d22-upgrade-brief-2026-12`): global remote (any country that can hire someone in India), pay first
+  ($50K target, ~$24K floor, $100K+ India-eligible = upside), no visa/sponsorship work, ZoNuLy does not send
+  (his n8n does — it ends at a never-duplicated CSV), apply first then ask for a referral. India lane kept as
+  a switch. Built one work package at a time with his approval; the file's status table says which. CSV
+  columns: he will say when he wants a CSV — don't invent them.
+- **Everything that runs reports through `scrape_run`** (WP2, 2026-12-06): `runs.track_run()` (re-exported in
+  `scrapers/base.py`) — no scraper keeps its own stats; `pipeline.persist()` writes one row per board, every
+  tick step is `tick.<step>`, each tick `tick:<kind>`. `health.py` decides green / amber / red / grey (config
+  `health:`); the watchdog's stale alerts and the hourly audit read it. `python scripts/run.py health`.
+  New companies and roles are stamped `first_seen_*` by a db hook. Tests never record into the live DB
+  (`runs.use_session`, conftest guard). The Reacher check is off in the tick (`tick.prove_addresses: false`,
+  port 25 blocked here).
 - **No DSA cap** (2026-11-02: *"remove the cap of dsa we are in need of companies now"*). A DSA-heavy
   interview loop no longer parks a company (`decide.dsa.park: false`) and no longer drops it from the
   mixer (`mixer.max_dsa: 1.0`). DSA still lowers the `loop` probability, so those companies rank lower —

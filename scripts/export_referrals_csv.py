@@ -508,6 +508,12 @@ def main() -> int:
         with get_session() as s:
             handoff.record(s, batch_n, lead_ids)
         print(f"CSV{batch_n}: {len(lead_ids)} leads")
+    # 2026-12-06 (WP2): the export's scrape_run row says what was written and where
+    from jobhunter import runs
+
+    if (run := runs.current()) is not None:
+        run.add(fetched=len(rows), new=len(lead_ids), admitted=len(per_co))
+        run.note(path=str(args.out), batch=batch_n, rows=len(rows), leads=len(lead_ids), companies=len(per_co))
     print(f"rows {len(rows)} · companies {len(per_co)} · {dict(tiers)} · "
           f"verified {sum(r['address'] == 'verified' for r in rows)} · unverified {sum(r['address'] == 'unverified' for r in rows)}")
     print("held-batch rows:", sum(1 for r in rows if r.get("_held")))
@@ -517,4 +523,13 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from jobhunter import runs
+
+    # a run that writes no file (--sent-list, --done, nothing new) is recorded as skipped, not as an export
+    with runs.track_run("export.referrals_csv", kind="export") as _run:
+        code = main()
+        if "path" not in _run.detail:
+            _run.skip(f"no file written (exit {code})")
+        elif code:
+            _run.fail(f"exit {code}")
+    sys.exit(code)

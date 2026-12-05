@@ -90,7 +90,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import event
+from sqlalchemy import Index, event
 from sqlmodel import Field, Session, SQLModel, create_engine
 
 from jobhunter import CONFIG, ROOT
@@ -256,6 +256,14 @@ class Company(SQLModel, table=True):
     # JSON {part: reason} — why a part is still missing after the pass looked everywhere
     fill_state: Optional[str] = None
     filled_at: Optional[datetime] = Field(default=None, index=True)
+    # ---- first seen (2026-12-06, upgrade brief WP2). Which source found this company first and
+    # when — the number every source is judged by (scrape_run.unique_admitted_companies). Stamped
+    # once by the before_flush hook (_stamp_first_seen), never overwritten. Rows older than the
+    # column carry a best-available value with first_seen_backfilled = True.
+    first_seen_at: Optional[datetime] = Field(default=None, index=True)
+    first_seen_source: Optional[str] = Field(default=None, index=True)
+    first_seen_run_id: Optional[int] = Field(default=None, index=True)   # scrape_run.id
+    first_seen_backfilled: Optional[bool] = None
 
 
 # ZONULY ▸ storage · database models and write guards ▸ storage · database models and write guards ▸ class db.Job
@@ -311,6 +319,12 @@ class Job(SQLModel, table=True):
     needs_brief: Optional[str] = None            # JSON brief (quotes + URLs, covered / uncovered)
     needs_brief_at: Optional[datetime] = None
     needs_synthesis: Optional[str] = Field(default=None, index=True)   # none | done | pending | rejected | skipped
+    # ---- first seen (2026-12-06, WP2): scraped_at is refreshed on every update, so it is "last
+    # seen"; these are stamped once on insert. Backfilled rows used scraped_at (an upper bound).
+    first_seen_at: Optional[datetime] = Field(default=None, index=True)
+    first_seen_source: Optional[str] = Field(default=None, index=True)
+    first_seen_run_id: Optional[int] = Field(default=None, index=True)
+    first_seen_backfilled: Optional[bool] = None
 
 
 # ZONULY ▸ people search · referrers ▸ storage · database models and write guards ▸ class db.Contact
@@ -775,6 +789,35 @@ class ShortlistFill(SQLModel, table=True):
     at: datetime = Field(default_factory=utcnow, index=True)
 
 
+class ScrapeRun(SQLModel, table=True):
+    """One run of one source or pipeline step (2026-12-06, upgrade brief WP2): what ran, what it
+    found, what broke. Written by runs.track_run() only — no scraper keeps its own stats. The
+    health rules (health.py) and every monitoring page read this table.
+
+    kind: scrape | enrich | score | export | discover | tick (a whole tick, its steps are rows too).
+    status: running (not finished — a crash leaves it so) | ok | partial | failed | skipped.
+    unique_admitted_companies: companies this run created that no source had found before."""
+
+    __tablename__ = "scrape_run"
+    __table_args__ = (Index("ix_scrape_run_source_started", "source", "started_at"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    source: str = Field(index=True)
+    kind: str = Field(index=True)
+    started_at: datetime = Field(default_factory=utcnow, index=True)
+    finished_at: Optional[datetime] = None
+    duration_s: Optional[float] = None
+    status: str = Field(default="running", index=True)
+    fetched: int = 0
+    new_items: int = 0
+    updated_items: int = 0
+    admitted_companies: int = 0
+    unique_admitted_companies: int = 0
+    errors: int = 0
+    error_sample: Optional[str] = None
+    tick_id: Optional[str] = Field(default=None, index=True)
+    detail: Optional[str] = None        # JSON: a CSV's path, why it was skipped, the step's summary (cut)
+
+
 # ZONULY ▸ email sending ▸ storage · database models and write guards ▸ class db.Setting: Small key/value store for runtime state the config file shouldn't own (send counters, cursors).
 class Setting(SQLModel, table=True):
     """Small key/value store for runtime state the config file shouldn't own (send counters, cursors)."""
@@ -1080,6 +1123,25 @@ def _classify_fresher(session, _flush_context, _instances) -> None:
 
 
 @event.listens_for(Session, "before_flush")
+def _stamp_first_seen(session, _flush_context, _instances) -> None:
+    """Every new company and role gets first_seen_at / first_seen_source / first_seen_run_id once,
+    whichever channel wrote it (2026-12-06, WP2). A writer that knows the real source (a posting's
+    board) sets first_seen_source itself; otherwise the source of the run in progress
+    (runs.track_run) is used. Never touches an existing row."""
+    from jobhunter import runs
+
+    for obj in session.new:
+        if not isinstance(obj, (Company, Job)):
+            continue
+        if obj.first_seen_at is None:
+            obj.first_seen_at = utcnow()
+        if not obj.first_seen_source:
+            obj.first_seen_source = (obj.source if isinstance(obj, Job) else None) or runs.current_source()
+        if obj.first_seen_run_id is None:
+            obj.first_seen_run_id = runs.current_run_id()
+
+
+@event.listens_for(Session, "before_flush")
 def _only_verified_addresses(session, _flush_context, _instances) -> None:
     """No writer puts an unproved address on contact.email (2026-10-30: guessed addresses at
     sarvam.ai and kapture.cx bounced and got the Gmail blocked). A new or changed address
@@ -1133,6 +1195,27 @@ def init_db() -> None:
     ensure_columns()
     with engine.begin() as conn:
         install_proof_triggers(conn)
+        ensure_indexes(conn)
+
+
+#: Indexes on columns added to tables that already existed: create_all only indexes a table it
+#: creates, and ensure_columns only adds columns (2026-12-06, WP2).
+_LATE_INDEXES = (
+    ("ix_company_first_seen_at", "company", "first_seen_at"),
+    ("ix_company_first_seen_source", "company", "first_seen_source"),
+    ("ix_company_first_seen_run_id", "company", "first_seen_run_id"),
+    ("ix_job_first_seen_at", "job", "first_seen_at"),
+    ("ix_job_first_seen_source", "job", "first_seen_source"),
+    ("ix_job_first_seen_run_id", "job", "first_seen_run_id"),
+)
+
+
+def ensure_indexes(conn) -> None:
+    """CREATE INDEX IF NOT EXISTS for every late-added indexed column (a no-op once made)."""
+    from sqlalchemy import text
+
+    for name, table, column in _LATE_INDEXES:
+        conn.execute(text(f'CREATE INDEX IF NOT EXISTS "{name}" ON "{table}" ("{column}")'))
 
 
 # ZONULY ▸ sign-in · auth ▸ storage · database models and write guards ▸ db.get_session(): Open a new database session on the shared SQLite engine.

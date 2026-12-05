@@ -27,3 +27,15 @@ def _gmail_only_inbox_pool(monkeypatch):
     gmail_box = replace(inboxes._gmail(), verified_only=False)
     monkeypatch.setattr(inboxes, "all_inboxes", lambda: [gmail_box])
     monkeypatch.setattr(inboxes, "ready", lambda: [gmail_box])
+
+
+@pytest.fixture(autouse=True)
+def _no_run_recording_into_the_live_db():
+    """No test records a scrape_run into the live database (2026-12-06, WP2): runs.track_run writes
+    only through a session factory a test supplies (runs.use_session); without one, under pytest,
+    it records nothing. Reset after every test so one test's factory never leaks into the next."""
+    from jobhunter import runs
+
+    runs.use_session(None)
+    yield
+    runs.use_session(None)

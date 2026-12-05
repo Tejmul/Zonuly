@@ -57,6 +57,7 @@ answers "when did it last run, and what did it do".
 
 from __future__ import annotations
 
+import contextvars
 import fcntl
 import json
 import logging
@@ -69,7 +70,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from jobhunter import CONFIG, ROOT
+from jobhunter import CONFIG, ROOT, runs
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +162,8 @@ PAID_HOURLY = bool(_T.get("paid_hourly", True))
 # the one-off cleanup's merge/quarantine pass, hourly. Off until the first
 # `scripts/cleanup_companies.py --apply` has been reviewed and run by hand.
 HYGIENE_HOURLY = bool(_T.get("company_hygiene", False))
+# 2026-12-06: the Reacher address check inside the tick (see run_free._leads)
+PROVE_ADDRESSES = bool(_T.get("prove_addresses", True))
 
 
 # ------------------------------------------------------------------ bookkeeping
@@ -231,16 +234,31 @@ class _Lock:
 # ------------------------------------------------------------------ the slices
 
 # ZONULY ▸ scheduler · tick ▸ orchestration · scheduler ▸ tick._step(): Run one scheduler tick step, storing its result (or error) and duration in the summary.
+#: What each tick step is, for scrape_run.kind (2026-12-06, WP2). Anything not named is "enrich".
+STEP_KIND = {
+    **dict.fromkeys(("full_scrape", "boards", "careers", "india_jobs", "x_posts", "roles", "referrals",
+                     "shortlist"), "scrape"),
+    **dict.fromkeys(("funding_rss", "india_discovery", "discover", "probe_new", "exa_discovery", "probe",
+                     "yc"), "discover"),
+    **dict.fromkeys(("priority", "priority_after", "grade", "pay", "pay_floor", "selection", "decide",
+                     "complete"), "score"),
+}
+
+
 def _step(summary: dict, name: str, fn, *args, **kw) -> None:
     """Run one scheduler tick step, storing its result (or error) and duration in the summary.
-    A failing step is logged and recorded, never raised, so the tick keeps going."""
+    A failing step is logged and recorded, never raised, so the tick keeps going.
+    2026-12-06 (WP2): each step is also a scrape_run row, `tick.<name>` (runs.track_run)."""
     t = time.time()
-    try:
-        out = fn(*args, **kw)
-        summary[name] = out if isinstance(out, (dict, int, str)) else (out.as_dict() if hasattr(out, "as_dict") else len(out))
-    except Exception as e:  # noqa: BLE001 — one stage failing must not end the tick
-        log.exception("tick step %s failed", name)
-        summary[name] = {"error": str(e)[:200]}
+    with runs.track_run(f"tick.{name}", kind=STEP_KIND.get(name, "enrich")) as run:
+        try:
+            out = fn(*args, **kw)
+            summary[name] = out if isinstance(out, (dict, int, str)) else (out.as_dict() if hasattr(out, "as_dict") else len(out))
+            run.absorb(summary[name])
+        except Exception as e:  # noqa: BLE001 — one stage failing must not end the tick
+            log.exception("tick step %s failed", name)
+            summary[name] = {"error": str(e)[:200]}
+            run.fail(e)
     summary.setdefault("_seconds", {})[name] = round(time.time() - t)
 
 
@@ -611,9 +629,15 @@ def run_free(budget_s: int | None = None) -> dict:
         _step(s, "addresses", _addresses_step, touched)
         # 2026-10-31: every address a scraper found is kept unproved until check-if-email-exists
         # says safe; this proves the newest few each tick (Google-hosted skipped without a proxy)
-        from jobhunter.contacts import reacher
+        # 2026-12-06, Tejmul: off ("switch it off in the run") — port 25 is blocked on this network, so
+        # the check only ever answers `unknown`, and it ran 2–3.5 h of the last two ticks (budget 40 min).
+        # Addresses are still proved by the provider SMTP check (Apify), GitHub commits and delivery.
+        if PROVE_ADDRESSES:
+            from jobhunter.contacts import reacher
 
-        _step(s, "prove_addresses", reacher.verify_pending, limit=L.get("prove", 30))
+            _step(s, "prove_addresses", reacher.verify_pending, limit=L.get("prove", 30))
+        else:
+            _step(s, "prove_addresses", lambda: {"skipped": "tick.prove_addresses is off (port 25 blocked here)"})
         # 2026-10-19: the month's Hunter lookups, two a tick, on the companies one lookup can finish
         _step(s, "hunter", referrals.hunter_step, limit=L["hunter"])
         # …and the People tab from Apify, inside the free-credit cap, for companies short of referrers
@@ -627,7 +651,8 @@ def run_free(budget_s: int | None = None) -> dict:
                 L["affiliation"], reserve=L["affiliation_reserve"]).items() if k != "labels"})
         s["leads_seconds"] = round(time.time() - t_leads)
 
-    leads = threading.Thread(target=_leads, name="tick-leads", daemon=True)
+    # the thread keeps this tick's context (runs.tick_scope's tick_id) — a bare Thread starts empty
+    leads = threading.Thread(target=contextvars.copy_context().run, args=(_leads,), name="tick-leads", daemon=True)
     leads.start()
 
     # ---- FILL (2026-10-14): every tick, before the rotation — the ★ list, then India, then
@@ -901,9 +926,31 @@ def _notify_cycle() -> dict:
 
 # ZONULY ▸ scheduler · tick · lock ▸ orchestration · scheduler ▸ tick.run(): Entry point for launchd and the CLI. Takes the lock, runs one slice, records it.
 def run(kind: str = "free") -> dict:
-    """Entry point for launchd and the CLI. Takes the lock, runs one slice, records it."""
+    """Entry point for launchd and the CLI. Takes the lock, runs one slice, records it.
+    2026-12-06 (WP2): the whole tick is a scrape_run row (`tick:<kind>`, kind "tick") and every
+    step inside carries its tick_id; a dead-man's-switch ping goes out when one is configured."""
+    from jobhunter import heartbeat
+
     LOGS.mkdir(exist_ok=True)
     _net_timeout()
+    tick_id = runs.new_tick_id(kind)
+    heartbeat.ping(f"tick.{kind}", "start")
+    try:
+        with runs.tick_scope(tick_id), runs.track_run(f"tick:{kind}", kind="tick") as rec:
+            summary = _run(kind)
+            if summary.get("skipped"):
+                rec.skip(str(summary["skipped"]))
+            for name, sec in sorted(((summary.get("_seconds") or {}).items()), key=lambda kv: -kv[1])[:5]:
+                rec.detail.setdefault("slowest", {})[name] = sec
+    except BaseException:
+        heartbeat.ping(f"tick.{kind}", "fail")
+        raise
+    heartbeat.ping(f"tick.{kind}", "success")
+    return summary
+
+
+def _run(kind: str) -> dict:
+    """The body of run(): the lock, the slice, the tick:last record."""
     try:
         # 2026-10-16: the send agent used to take tick.lock first, so it skipped every run
         # while a free tick held it (288 of 323 runs) and overwrote tick.lock's pid line

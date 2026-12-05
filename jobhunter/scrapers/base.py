@@ -44,6 +44,9 @@ from typing import Any
 import httpx
 
 from jobhunter import CONFIG
+# 2026-12-06 (WP2): every scraper reports its runs through this one recorder (jobhunter/runs.py —
+# it lives a layer down so the tick, the pipeline and the exports can use it too)
+from jobhunter.runs import track_run  # noqa: F401 — re-exported for scrapers
 
 log = logging.getLogger(__name__)
 

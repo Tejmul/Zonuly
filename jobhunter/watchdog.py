@@ -49,7 +49,7 @@ import signal
 import sqlite3
 import subprocess
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from jobhunter import CONFIG, ROOT
@@ -218,8 +218,24 @@ def stuck_jobs(now: datetime | None = None, *, kill: bool | None = None) -> list
 # ZONULY ▸ scheduler · tick · monitoring ▸ monitoring · stuck-job watchdog ▸ watchdog._last_finished(): Return when a scheduler tick kind (or the audit) last finished, as local naive time, or None.
 def _last_finished(kind: str) -> datetime | None:
     """Return when a scheduler tick kind (or the audit) last finished, as local naive time, or None.
-    Reads the tick:last / audit:last setting, tolerating old truncated records."""
-    from jobhunter.db import get_session, get_setting
+    2026-12-06 (WP2): read from scrape_run (`tick:<kind>` / `audit` rows) — the one record of what
+    ran; the tick:last / audit:last setting only for a run from before scrape_run existed."""
+    from sqlmodel import col, select
+
+    from jobhunter.db import ScrapeRun, get_session, get_setting
+
+    source = "audit" if kind == "audit" else f"tick:{kind}"
+    with get_session() as s:
+        try:
+            fin = s.exec(select(ScrapeRun.finished_at).where(ScrapeRun.source == source,
+                                                             col(ScrapeRun.finished_at).is_not(None),
+                                                             ScrapeRun.status != "skipped")
+                         .order_by(col(ScrapeRun.finished_at).desc()).limit(1)).first()
+        except Exception:  # noqa: BLE001 — a file from before the table: fall back to the setting
+            fin = None
+    if fin is not None:
+        # scrape_run is UTC; the watchdog compares local naive times
+        return (fin.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None))
 
     key = "audit:last" if kind == "audit" else f"tick:last:{kind}"
     with get_session() as s:
@@ -240,6 +256,30 @@ def _last_finished(kind: str) -> datetime | None:
     return at.astimezone().replace(tzinfo=None) if at.tzinfo else at
 
 
+def _health_verdict(kind: str, now: datetime) -> dict | None:
+    """health.judge on the job's own scrape_run rows (`tick:<kind>` / `audit`), or None while it has
+    none (a run from before scrape_run: the old minutes rule below still covers it)."""
+    try:
+        from sqlmodel import col, select
+
+        from jobhunter import health
+        from jobhunter.db import ScrapeRun, get_session
+
+        source = "audit" if kind == "audit" else f"tick:{kind}"
+        now_utc = now.astimezone(timezone.utc).replace(tzinfo=None) if now.tzinfo else \
+            now.astimezone().astimezone(timezone.utc).replace(tzinfo=None)
+        with get_session() as s:
+            rows = s.exec(select(ScrapeRun).where(ScrapeRun.source == source,
+                                                  col(ScrapeRun.started_at) >= now_utc - timedelta(days=health.LOOKBACK_DAYS))
+                          .order_by(ScrapeRun.started_at)).all()
+        if not rows:
+            return None
+        return health.judge(source, rows[-1].kind, rows, now_utc)
+    except Exception as e:  # noqa: BLE001 — never lose the other checks
+        log.debug("health verdict for %s unavailable: %s", kind, e)
+        return None
+
+
 # ZONULY ▸ lock · monitoring ▸ monitoring · stuck-job watchdog ▸ watchdog.stale_jobs(): Jobs that have not finished a run for a while, with nobody holding their lock.
 def stale_jobs(now: datetime | None = None, *, awake_since: datetime | None = None) -> list[dict]:
     """Jobs that have not finished a run for a while, with nobody holding their lock."""
@@ -254,6 +294,17 @@ def stale_jobs(now: datetime | None = None, *, awake_since: datetime | None = No
     issues = []
     for kind, minutes in _STALE.items():
         if kind in held or not minutes:
+            continue
+        # 2026-12-06 (WP2): the verdict is health.judge's, on the job's scrape_run rows — one rule for
+        # the dashboard and the mail. The probes here only excuse it (lock held, laptop just woke).
+        verdict = _health_verdict(kind, now)
+        if verdict is not None:
+            stale = [r for r in verdict["reasons"] if r.startswith("no run for")]
+            if stale and not (awake_since and now - awake_since < timedelta(hours=verdict["expected_every_h"]
+                                                                            * 2)):
+                issues.append({"key": f"stale:{kind}", "title": f"{kind} job: {stale[0]}",
+                               "detail": f"{stale[0]}. No process holds its lock, so the scheduler is not starting "
+                                         f"it or it is failing at start. {verdict['fix'] or ''}"})
             continue
         try:
             last = _last_finished(kind)

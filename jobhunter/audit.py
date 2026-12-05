@@ -66,7 +66,7 @@ import logging
 import plistlib
 import random
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import text
@@ -428,6 +428,24 @@ def stall_check(*, progress_last_hour: int, tick_ran: bool, channel_rates: dict[
 # ZONULY ▸ scheduler · tick · monitoring ▸ monitoring · data-quality audit ▸ audit._tick_ran(): Check whether the free scheduler tick finished since a time; returns (ran, its start/finish).
 def _tick_ran(since: datetime) -> tuple[bool, dict | None]:
     """Check whether the free scheduler tick finished since a time; returns (ran, its start/finish)."""
+    # 2026-12-06 (WP2): scrape_run first — the one record of what ran
+    try:
+        from sqlmodel import col, select
+
+        from jobhunter.db import ScrapeRun
+
+        since_utc = since.astimezone().astimezone(timezone.utc).replace(tzinfo=None)
+        with get_session() as s:
+            row = s.exec(select(ScrapeRun).where(ScrapeRun.source == "tick:free", col(ScrapeRun.finished_at).is_not(None),
+                                                 ScrapeRun.status != "skipped")
+                         .order_by(col(ScrapeRun.finished_at).desc()).limit(1)).first()
+        if row is not None:
+            def local(d):
+                return d.replace(tzinfo=timezone.utc).astimezone().isoformat(timespec="seconds")
+            return row.finished_at >= since_utc, {"at": local(row.started_at), "finished": local(row.finished_at),
+                                                  "run_id": row.id}
+    except Exception as e:  # noqa: BLE001 — fall back to the setting
+        log.debug("audit: scrape_run unreadable: %s", e)
     from jobhunter import tick
 
     last = tick.last("free")
@@ -442,7 +460,30 @@ def _tick_ran(since: datetime) -> tuple[bool, dict | None]:
 
 # ZONULY ▸ monitoring ▸ monitoring · data-quality audit ▸ audit.run(): One audit. Stores and returns the report; notifies on an alert.
 def run(*, notify: bool = True, probe_tools: bool = True) -> dict:
-    """One audit. Stores and returns the report; notifies on an alert."""
+    """One audit. Stores and returns the report; notifies on an alert. 2026-12-06 (WP2): the audit is
+    itself a scrape_run row (`audit`), and its report carries health.evaluate's verdict."""
+    from jobhunter import runs
+
+    with runs.track_run("audit", kind="audit") as rec:
+        report = _run(notify=notify, probe_tools=probe_tools)
+        rec.add(errors=len(report.get("alerts") or []))
+        rec.note(status=report.get("status"), health=(report.get("health") or {}).get("overall"))
+    return report
+
+
+def _health_block(s) -> dict:
+    """health.evaluate, cut to what the audit keeps: the overall colour, the counts, the broken things."""
+    from jobhunter import health
+
+    try:
+        h = health.evaluate(s)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+    return {"overall": h["overall"], "counts": h["counts"], "broken": h["broken"]}
+
+
+def _run(*, notify: bool = True, probe_tools: bool = True) -> dict:
+    """The body of run()."""
     init_db()
     now_local = datetime.now().astimezone()
     since = utcnow() - timedelta(hours=1)
@@ -486,6 +527,11 @@ def run(*, notify: bool = True, probe_tools: bool = True) -> dict:
     progress = lh["fields_written"] + lh["companies_added"] + lh["contacts_added"] + lh["roles_added"]
     report["alerts"] = stall_check(progress_last_hour=progress, tick_ran=ran,
                                    channel_rates={k: v["hour"] for k, v in ch.items()}, openrouter=orh)
+    # the rules' red items (health.py) are alerts too — one verdict for the dashboard and the mail
+    with get_session() as s:
+        report["health"] = _health_block(s)
+    report["alerts"] += [f"HEALTH: {b['what']}: {b['why']}" for b in (report["health"].get("broken") or [])
+                         if b["status"] == "red"]
     report["status"] = "alert" if report["alerts"] else "ok"
     _store(report, history)
     if report["alerts"]:
