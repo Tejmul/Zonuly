@@ -1,3 +1,5 @@
+> **Superseded 2026-12-06 by [MASTER-BRIEF-2026-12.md](MASTER-BRIEF-2026-12.md)** (phases P0–P8). Kept for history.
+
 # ZoNuLy Upgrade Brief — December 2026
 
 > Tejmul's brief of 6 Dec 2026 (written against `main` @ `1ef7112`), saved here as he suggested. It

@@ -1108,6 +1108,31 @@ health:
   apply_list: true              # grey (not built) until the application table exists (WP6)
   default_expected_hours: {scrape: 24, discover: 6, enrich: 1, score: 1, export: 24, tick: 0.5, audit: 1}
   expected_hours: {}            # per source, e.g. greenhouse: 24 — overrides the learned schedule
+# 2026-12-06 (master brief P0.5): THE timetable — launchd is the only scheduler (api.scheduler stays false).
+# Times are IST and converted to the machine's zone when `run.py schedule install` writes the LaunchAgents.
+# Rule (schedule.check): budget_seconds ≤ 0.8 × the interval. A job is loaded only when it is enabled AND
+# named in `schedule install`; later phases switch theirs on as they pass their tests. Paid jobs (apify,
+# tick.paid, shortlist) and tick.send are not in this table: they stay unloaded (budget $0, no sending).
+# 2026-12-06 (master brief P0.2, then Tejmul: "we need 1 backup for database"): the nightly job keeps ONE
+# compressed copy (data/backups/jobhunter-daily-*.db.zst). keep_weeks > 0 adds one per ISO week.
+backup:
+  keep_newest: 1
+  keep_weeks: 0
+schedule:
+  timezone: Asia/Kolkata
+  always_loaded: [com.zonuly.awake]     # caffeinate -i -s, keeps the Mac awake on mains power
+  jobs:
+    tick.free:      {label: com.zonuly.tick.free, command: [tick, run, --kind, free], minutes: [5, 35], budget_seconds: 1200, lock: data/tick.lock, log: tick-free, enabled: true}
+    audit:          {label: com.zonuly.audit, command: [audit, run], minutes: [55], budget_seconds: 300, lock: none, log: audit-run, enabled: true}
+    backup:         {label: com.zonuly.backup, command: [backup], at: "00:30", budget_seconds: 1200, lock: data/backup.lock, enabled: true}
+    feeds.fast:     {label: com.zonuly.feeds.fast, command: [schedule, run, feeds.fast], every_hours: 2, minute: 15, budget_seconds: 600, lock: data/feeds.lock, enabled: false}     # P3
+    poll.hot:       {label: com.zonuly.poll.hot, command: [schedule, run, poll.hot], every_hours: 3, minute: 45, budget_seconds: 2400, lock: data/poll.lock, enabled: false}     # P1/P2
+    poll.warm:      {label: com.zonuly.poll.warm, command: [schedule, run, poll.warm], at: "01:00", budget_seconds: 5400, lock: data/poll.lock, enabled: false}
+    poll.cold:      {label: com.zonuly.poll.cold, command: [schedule, run, poll.cold], at: "03:00", weekday: 0, budget_seconds: 7200, lock: data/poll.lock, enabled: false}
+    funding.rss:    {label: com.zonuly.funding.rss, command: [schedule, run, funding.rss], minutes: [25], budget_seconds: 300, lock: data/funding.lock, enabled: false}     # P3
+    funding.formd:  {label: com.zonuly.funding.formd, command: [schedule, run, funding.formd], at: "06:00", budget_seconds: 900, lock: data/funding.lock, enabled: false}
+    index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:00", weekday: 6, budget_seconds: 10800, lock: data/index.lock, enabled: false}   # P2
+    today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: false}   # P6
 # 2026-12-06 (WP2): dead-man's-switch pings (jobhunter/heartbeat.py, Healthchecks). Off until a check
 # URL is set — preferably in .env as ZONULY_HC_TICK_FREE etc., or here under urls (tick.free: https://hc-ping.com/…).
 healthchecks:
@@ -1127,17 +1152,27 @@ sources:
   freehire_opts:
     posted_within_days: 14
     max_pages: 10
-  agent_reach: true   # 2026-12-02: LinkedIn public job pages through Agent Reach, run beside the boards above (scrapers/agent_reach.py)
+  # 2026-12-06 (master brief P0.4): OFF — this route reads LinkedIn job pages, and LinkedIn's terms forbid
+  # scraping. Agent Reach's other public routes (research/) keep running and are measured. Was: true (2026-12-02).
+  agent_reach: false
   agent_reach_opts:
     places: [remote India, Bengaluru, Hyderabad]   # remote first
     per_query: 10
     parallel: 2
   cutshort: false
   instahyre: false
+  # 2026-12-06 (P0.4): boards not read at all — SmartRecruiters' API robots.txt admits only LinkedInBot
+  disabled_ats: [smartrecruiters]
   request_timeout: 25
   concurrency: 8
-  user_agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML,
-    like Gecko) Chrome/125.0 Safari/537.36
+  # 2026-12-06 (P0.3): politeness in the shared client (scrapers/base.PoliteTransport) — at most this many
+  # requests in flight per host, backoff on 429/5xx that never undercuts Retry-After, an identifying UA.
+  per_host_concurrency: 2
+  per_host: {jobs.workable.com: 1}
+  retries: 2
+  max_retry_after_seconds: 60
+  # was a Chrome browser string; the brief asks for an identifying one. Watch the first runs for new 403s.
+  user_agent: ZoNuLy/1.0 (job-search research by one person; +https://zonuly.tejmul.in)
 scheduler:
   scrape_hour: 8
   daily_scrape: true    # 2026-10-23: back on with the scrapers (company and role scraping runs again)
@@ -1156,7 +1191,9 @@ tick:
   # re-verification) get `leads` of budget_seconds and run first; the company steps
   # (discovery, websites, facts, careers, hiring proof, India) share the rest and take
   # turns across ticks (a rotating start), so company discovery never stops.
-  budget_seconds: 2400
+  # 2026-12-06 (master brief P0.3): budget ≤ 0.8 × interval. Was 2400 against a 600 s interval, so
+  # most firings found the lock held and exited. tick.free now fires every 30 min (schedule: below).
+  budget_seconds: 1200
   share:
     leads: 0.7
     companies: 0.3
@@ -1191,6 +1228,9 @@ tick:
   # 7,716 s and 12,368 s in the last two ticks (budget 2,400) and only gets `unknown`: port 25 is blocked
   # on this network. Back on when it runs on a host with port 25 open.
   prove_addresses: false
+  # 2026-12-06 (master brief P0.4): the budget is $0 — Hunter, Apify and the paid hourly slice (keyed Exa,
+  # scrape.do, paid model calls) are skipped inside tick.free; the keyless steps run. Checkpoint A to turn on.
+  paid_steps: false
 # n8n Cloud runs the campaign email automation; Zonuly only fires its webhook.
 # The webhook URL is a credential and lives in .env (N8N_CAMPAIGN_WEBHOOK_URL).
 n8n:

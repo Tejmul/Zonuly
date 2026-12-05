@@ -53,7 +53,7 @@ NO_NEW_COMPANIES_H = float(_H.get("no_new_companies_hours", 24))
 CSV_DAILY = bool(_H.get("csv_daily", False))
 APPLY_LIST = bool(_H.get("apply_list", True))
 DEFAULT_EXPECTED_H = {"scrape": 24, "discover": 6, "enrich": 1, "score": 1, "export": 24, "tick": 0.5,
-                      "audit": 1, **(_H.get("default_expected_hours") or {})}
+                      "audit": 1, "backup": 24, **(_H.get("default_expected_hours") or {})}
 EXPECTED_H: dict = dict(_H.get("expected_hours") or {})
 
 ORDER = {"red": 0, "amber": 1, "green": 2, "grey": 3}

@@ -325,6 +325,9 @@ class Job(SQLModel, table=True):
     first_seen_source: Optional[str] = Field(default=None, index=True)
     first_seen_run_id: Optional[int] = Field(default=None, index=True)
     first_seen_backfilled: Optional[bool] = None
+    # 2026-12-06 (master brief P0.2): a role that fails the software + fresher gate keeps only a hash of
+    # its description (sha1, first 16 hex) — not ingested; nothing already stored is removed.
+    description_hash: Optional[str] = None
 
 
 # ZONULY ▸ people search · referrers ▸ storage · database models and write guards ▸ class db.Contact
@@ -855,6 +858,7 @@ def _sqlite_pragmas(dbapi_conn, _record) -> None:
     try:
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA busy_timeout=30000")   # 2026-12-06 (P0.3): stated, not only implied by timeout=30
     except Exception:  # noqa: BLE001 — a read-only file keeps whatever mode it has
         pass
     finally:
@@ -1120,6 +1124,22 @@ def _classify_fresher(session, _flush_context, _instances) -> None:
         v = fresher.classify(obj.title, obj.description)
         obj.fresher = v.status
         obj.fresher_why = (v.why + (f" — “{v.quote}”" if v.quote and v.quote != obj.title else ""))[:400]
+        if obj in session.new:
+            _gate_description(obj, fresher)     # new rows only: a stored description is never removed
+
+
+def _gate_description(job: "Job", fresher) -> None:
+    """P0.2 (2026-12-06): the full description is kept only for a role that passes the software +
+    fresher gate (an engineering title, not classified not_fresher). Any other role keeps title,
+    place, URL, dates and a hash of its text. Runs after the fresher verdict, which read the text."""
+    import hashlib
+
+    if not job.description:
+        return
+    if job.fresher != "not_fresher" and fresher.engineering_title(job.title):
+        return
+    job.description_hash = hashlib.sha1(job.description.encode("utf-8", "ignore")).hexdigest()[:16]
+    job.description = None
 
 
 @event.listens_for(Session, "before_flush")
@@ -1196,6 +1216,20 @@ def init_db() -> None:
     with engine.begin() as conn:
         install_proof_triggers(conn)
         ensure_indexes(conn)
+
+
+def checkpoint(mode: str = "TRUNCATE") -> dict:
+    """PRAGMA wal_checkpoint — fold the -wal file back into the database and (TRUNCATE) shrink it to
+    zero (2026-12-06, P0.3). After each big run and in the nightly backup. A busy database just
+    reports busy=1; never raises."""
+    from sqlalchemy import text
+
+    try:
+        with engine.connect() as conn:
+            busy, log_pages, done = conn.execute(text(f"PRAGMA wal_checkpoint({mode})")).one()
+        return {"busy": busy, "wal_pages": log_pages, "checkpointed": done}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:120]}"}
 
 
 #: Indexes on columns added to tables that already existed: create_all only indexes a table it

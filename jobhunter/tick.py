@@ -164,6 +164,9 @@ PAID_HOURLY = bool(_T.get("paid_hourly", True))
 HYGIENE_HOURLY = bool(_T.get("company_hygiene", False))
 # 2026-12-06: the Reacher address check inside the tick (see run_free._leads)
 PROVE_ADDRESSES = bool(_T.get("prove_addresses", True))
+# 2026-12-06 (master brief P0.4): budget $0 — Hunter, Apify and the paid hourly slice are skipped
+PAID_STEPS = bool(_T.get("paid_steps", True))
+_PAID_OFF = "tick.paid_steps is off (budget $0, master brief P0.4)"
 
 
 # ------------------------------------------------------------------ bookkeeping
@@ -638,10 +641,14 @@ def run_free(budget_s: int | None = None) -> dict:
             _step(s, "prove_addresses", reacher.verify_pending, limit=L.get("prove", 30))
         else:
             _step(s, "prove_addresses", lambda: {"skipped": "tick.prove_addresses is off (port 25 blocked here)"})
-        # 2026-10-19: the month's Hunter lookups, two a tick, on the companies one lookup can finish
-        _step(s, "hunter", referrals.hunter_step, limit=L["hunter"])
-        # …and the People tab from Apify, inside the free-credit cap, for companies short of referrers
-        _step(s, "apify", referrals.apify_step, limit=L["apify"])
+        if PAID_STEPS:
+            # 2026-10-19: the month's Hunter lookups, two a tick, on the companies one lookup can finish
+            _step(s, "hunter", referrals.hunter_step, limit=L["hunter"])
+            # …and the People tab from Apify, inside the free-credit cap, for companies short of referrers
+            _step(s, "apify", referrals.apify_step, limit=L["apify"])
+        else:
+            _step(s, "hunter", lambda: {"skipped": _PAID_OFF})
+            _step(s, "apify", lambda: {"skipped": _PAID_OFF})
         if time.time() - t_leads < leads_s:
             _step(s, "reverify", referrals.reverify_referrers, limit=L["reverify"])
         if L["affiliation"] and time.time() - t_leads < leads_s:
@@ -701,7 +708,7 @@ def run_free(budget_s: int | None = None) -> dict:
         _recomputed()
 
     _step(s, "complete", _complete)
-    if PAID_HOURLY and time.time() - t0 < budget_s + 600:
+    if PAID_HOURLY and PAID_STEPS and time.time() - t0 < budget_s + 600:
         s["paid_slice"] = run_paid(hourly=True)
     s["status"] = harvest.status()
     return s
@@ -935,6 +942,7 @@ def run(kind: str = "free") -> dict:
     _net_timeout()
     tick_id = runs.new_tick_id(kind)
     heartbeat.ping(f"tick.{kind}", "start")
+    _note_wake_gap(kind)
     try:
         with runs.tick_scope(tick_id), runs.track_run(f"tick:{kind}", kind="tick") as rec:
             summary = _run(kind)
@@ -946,7 +954,38 @@ def run(kind: str = "free") -> dict:
         heartbeat.ping(f"tick.{kind}", "fail")
         raise
     heartbeat.ping(f"tick.{kind}", "success")
+    if kind == "free" and not summary.get("skipped"):
+        from jobhunter.db import checkpoint
+
+        checkpoint()        # P0.3: the -wal file never grows without limit
     return summary
+
+
+def _note_wake_gap(kind: str) -> None:
+    """A scrape_run row when this tick starts long after the last one (P0.3: launchd does not run while
+    the Mac sleeps): `scheduler.gap`, with how long the gap was. Nothing when the gap is normal."""
+    try:
+        from sqlmodel import col, select
+
+        from jobhunter import schedule
+        from jobhunter.db import ScrapeRun, get_session, utcnow
+
+        every_s = schedule.interval_seconds(f"tick.{kind}")
+        if not every_s or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        with get_session() as s:
+            prev = s.exec(select(ScrapeRun.started_at).where(ScrapeRun.source == f"tick:{kind}")
+                          .order_by(col(ScrapeRun.started_at).desc()).limit(1)).first()
+        if prev is None:
+            return
+        gap = (utcnow() - prev).total_seconds()
+        if gap > 2 * every_s:
+            runs.record("scheduler.gap", "tick", started_at=prev, finished_at=utcnow(), status="ok",
+                        detail={"job": f"tick.{kind}", "gap_minutes": round(gap / 60), "expected_minutes": every_s // 60})
+            log.warning("tick.%s: %d min since the last run (expected every %d) — asleep or not scheduled",
+                        kind, gap // 60, every_s // 60)
+    except Exception as e:  # noqa: BLE001
+        log.debug("wake-gap check failed: %s", e)
 
 
 def _run(kind: str) -> dict:
