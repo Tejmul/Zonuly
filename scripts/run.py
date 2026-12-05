@@ -304,6 +304,63 @@ def doctor() -> None:
     _echo(matcher.counts())
 
 
+@app.command(name="backup")
+def backup_cmd() -> None:
+    """Back up jobhunter.db now: online copy, zstd, verify, keep newest 3 + one a week for 4 weeks (backup.py)."""
+    _setup_logging()
+    from jobhunter import backup
+
+    _echo(backup.run())
+
+
+schedule_app = typer.Typer(add_completion=False, help="The timetable (config schedule:) — launchd is the only scheduler")
+app.add_typer(schedule_app, name="schedule")
+
+
+@schedule_app.command("plan")
+def schedule_plan() -> None:
+    """Every job: when (IST), interval, budget, lock, enabled, loaded, typical duration."""
+    _setup_logging()
+    from jobhunter import schedule
+
+    for p in schedule.plan():
+        typer.echo(f"{'on ' if p['enabled'] else 'off'} {'LOADED' if p['loaded'] else '      '} {p['job']:<15} "
+                   f"{p['when_ist']:<20} every {p['interval_s'] or 0:>6}s budget {p['budget_s'] or 0:>5}s "
+                   f"lock {p['lock']:<18} typical {p['typical_s'] if p['typical_s'] is not None else '-'}s")
+
+
+@schedule_app.command("check")
+def schedule_check() -> None:
+    """The alignment problems: budget over 0.8 × interval, clashing start minutes, a second scheduler,
+    a LaunchAgent loaded that the schedule does not name."""
+    _setup_logging()
+    from jobhunter import schedule
+
+    probs = schedule.check()
+    for p in probs:
+        typer.echo(f"PROBLEM {p['job']}: {p['problem']}  ->  {p['fix']}")
+    typer.echo("aligned" if not probs else f"{len(probs)} problem(s)")
+
+
+@schedule_app.command("install")
+def schedule_install(jobs: list[str] = typer.Argument(..., help="job names, e.g. tick.free audit backup"),
+                     dry_run: bool = typer.Option(False, "--dry-run")) -> None:
+    """Write and load the LaunchAgents of the NAMED enabled jobs only."""
+    _setup_logging()
+    from jobhunter import schedule
+
+    _echo(schedule.install(jobs, dry_run=dry_run))
+
+
+@schedule_app.command("run")
+def schedule_run(job: str) -> None:
+    """Run one scheduled job now (what launchd — or any other scheduler — calls)."""
+    _setup_logging()
+    from jobhunter import schedule
+
+    _echo(schedule.run_job(job))
+
+
 @app.command(name="health")
 def health_cmd(as_json: bool = typer.Option(False, "--json", help="the whole verdict as JSON"),
                probes: bool = typer.Option(True, help="also run the watchdog's live probes (stuck job, DB lock)")) -> None:

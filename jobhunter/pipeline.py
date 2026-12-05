@@ -49,6 +49,9 @@ from jobhunter.scrapers.base import RawJob, make_client
 log = logging.getLogger(__name__)
 
 COMPANIES_PATH = ROOT / "companies.yaml"
+#: 2026-12-06 (master brief P0.3): persist commits at least this often — one long write transaction
+#: per scrape locked every other job out ("database is locked")
+COMMIT_EVERY = 500
 
 
 # ZONULY ▸ scraping ▸ data ingestion · scraping orchestration · filtering · dedup · persist ▸ class pipeline.ScrapeStats
@@ -270,6 +273,7 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
             by_fp[fp] = j
 
     per_company: dict[str, int] = {}
+    written = 0
     for j in by_fp.values():
         per_company[j.company_name.strip()] = per_company.get(j.company_name.strip(), 0) + 1
 
@@ -309,7 +313,8 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
                 existing.title = j.title
                 existing.location = j.location or existing.location
                 existing.remote = j.remote or existing.remote
-                if len(j.description or "") > len(existing.description or ""):
+                # a role whose text was not ingested (P0.2: description_hash) stays that way
+                if not existing.description_hash and len(j.description or "") > len(existing.description or ""):
                     existing.description = j.description
                 if sal.ok() and existing.salary_min_lpa is None:
                     existing.salary_min_lpa = sal.min_lpa
@@ -326,6 +331,9 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
                 session.add(existing)
                 stats.updated += 1
                 updated_by[j.source] += 1
+                written += 1
+                if written % COMMIT_EVERY == 0:
+                    session.commit()    # P0.3: short transactions, so other jobs are not locked out
                 continue
 
             session.add(
@@ -354,6 +362,9 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
             )
             stats.inserted += 1
             new_by[j.source] += 1
+            written += 1
+            if written % COMMIT_EVERY == 0:
+                session.commit()
         session.commit()
     _record_sources(stats, fetched_by, kept_by, new_by, updated_by, admitted_by, unique_by, batch_start)
 

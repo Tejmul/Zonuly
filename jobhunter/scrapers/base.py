@@ -88,13 +88,98 @@ class RawJob:
 
 
 # ZONULY ▸ scraping ▸ scraping · data ingestion · shared http client and rawjob ▸ base.make_client(): Build the shared async HTTP client for scraping (headers, timeout, redirects, pool limits).
+#: 2026-12-06 (master brief P0.3): politeness lives in the client, so every scraper gets it.
+PER_HOST = int(_SRC.get("per_host_concurrency", 2))           # requests in flight per host
+PER_HOST_OVERRIDES: dict = dict(_SRC.get("per_host") or {})    # host -> limit (e.g. jobs.workable.com: 1)
+RETRIES = int(_SRC.get("retries", 2))                          # on 429 / 502 / 503 / 504 / a dropped connection
+MAX_RETRY_AFTER_S = float(_SRC.get("max_retry_after_seconds", 60))   # a longer Retry-After = give up, not wait
+_RETRY_STATUS = {429, 502, 503, 504}
+
+
+def _retry_after(r: httpx.Response) -> float | None:
+    """Seconds a 429/503 asks us to wait (Retry-After as seconds or an HTTP date), or None."""
+    v = (r.headers.get("retry-after") or "").strip()
+    if not v:
+        return None
+    try:
+        return max(0.0, float(v))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        return max(0.0, (parsedate_to_datetime(v) - datetime.now(timezone.utc)).total_seconds())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class PoliteTransport(httpx.AsyncBaseTransport):
+    """Per-host semaphore + backoff around the real transport (2026-12-06, P0.3).
+
+    At most PER_HOST requests in flight to one host (overridable per host), and a 429 / 502 /
+    503 / 504 or a dropped connection is retried up to RETRIES times with exponential backoff —
+    never sooner than the server's Retry-After, and not at all when Retry-After is longer than
+    MAX_RETRY_AFTER_S (the response is returned and the caller treats it as a failure). The
+    semaphores belong to this transport, i.e. to one client inside one event loop."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport | None = None, *, per_host: int = PER_HOST,
+                 overrides: dict | None = None, retries: int = RETRIES, base_delay: float = 0.5):
+        self.inner = inner or httpx.AsyncHTTPTransport(retries=0)
+        self.per_host = max(1, per_host)
+        self.overrides = {str(k).lower(): max(1, int(v)) for k, v in (overrides if overrides is not None
+                                                                         else PER_HOST_OVERRIDES).items()}
+        self.retries = retries
+        self.base_delay = base_delay
+        self._sems: dict[str, asyncio.Semaphore] = {}
+
+    def _sem(self, host: str) -> asyncio.Semaphore:
+        host = host.lower()
+        if host not in self._sems:
+            self._sems[host] = asyncio.Semaphore(self.overrides.get(host, self.per_host))
+        return self._sems[host]
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        attempt = 0
+        while True:
+            async with self._sem(request.url.host):
+                try:
+                    resp = await self.inner.handle_async_request(request)
+                except (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError) as e:
+                    if attempt >= self.retries:
+                        raise
+                    resp, err = None, e
+                else:
+                    err = None
+            if resp is not None and (resp.status_code not in _RETRY_STATUS or attempt >= self.retries):
+                return resp
+            wait = self.base_delay * (2 ** attempt)
+            if resp is not None:
+                ra = _retry_after(resp)
+                if ra is not None:
+                    if ra > MAX_RETRY_AFTER_S:
+                        return resp                      # it asked for longer than we will wait
+                    wait = max(wait, ra)
+                await resp.aclose()
+            log.debug("retry %s %s in %.1fs (%s)", request.method, request.url, wait,
+                      resp.status_code if resp is not None else type(err).__name__)
+            attempt += 1
+            await asyncio.sleep(wait)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
 def make_client() -> httpx.AsyncClient:
-    """Build the shared async HTTP client for scraping (headers, timeout, redirects, pool limits)."""
+    """Build the shared async HTTP client for scraping: an identifying User-Agent, gzip (httpx's
+    default Accept-Encoding), keep-alive, redirects, pool limits — and PoliteTransport (per-host
+    semaphore, backoff that honours Retry-After)."""
     return httpx.AsyncClient(
         headers=HEADERS,
         timeout=httpx.Timeout(TIMEOUT),
         follow_redirects=True,
         limits=httpx.Limits(max_connections=CONCURRENCY * 2, max_keepalive_connections=CONCURRENCY),
+        transport=PoliteTransport(httpx.AsyncHTTPTransport(
+            retries=0, limits=httpx.Limits(max_connections=CONCURRENCY * 2, max_keepalive_connections=CONCURRENCY))),
     )
 
 

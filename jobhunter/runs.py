@@ -42,7 +42,7 @@ from typing import Any, Callable, Iterator
 
 log = logging.getLogger(__name__)
 
-KINDS = ("scrape", "enrich", "score", "export", "discover", "tick", "audit")
+KINDS = ("scrape", "enrich", "score", "export", "discover", "tick", "audit", "backup")
 STATUSES = ("running", "ok", "partial", "failed", "skipped")
 _SAMPLE_MAX = 3          # error messages kept per run
 _SAMPLE_CHARS = 200      # …each cut to this

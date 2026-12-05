@@ -137,12 +137,16 @@ for the visual.
   automating one breaks Slack's terms and the no-personal-accounts rule. The module finds the rooms;
   Tejmul joins them by hand. A channel with a **public** job feed is then scrapeable like any other
   source, in `jobhunter/scrapers/`, not here.
-- **The December upgrade brief is the current plan** (2026-12-06, `system docs/UPGRADE-BRIEF-2026-12.md`,
-  `decision:d22-upgrade-brief-2026-12`): global remote (any country that can hire someone in India), pay first
-  ($50K target, ~$24K floor, $100K+ India-eligible = upside), no visa/sponsorship work, ZoNuLy does not send
-  (his n8n does — it ends at a never-duplicated CSV), apply first then ask for a referral. India lane kept as
-  a switch. Built one work package at a time with his approval; the file's status table says which. CSV
-  columns: he will say when he wants a CSV — don't invent them.
+- **The master brief is the current plan** (2026-12-06, `system docs/MASTER-BRIEF-2026-12.md`, supersedes
+  `UPGRADE-BRIEF-2026-12.md`; graph `decision:d22-upgrade-brief-2026-12`). It is his numbered approval for
+  phases P0–P8, worked in order, one branch per phase, CI green then merge. Stop only at: (A) any paid call,
+  (B) a change to the SQLite proof triggers (plan first), (C) deleting a backup, (D) a P0 check the brief
+  does not cover. Global remote, pay first ($24K floor, $50K target, $100K+ upside), no visa work, ZoNuLy
+  does not send (his n8n does — the output is the 7-column CSV of P5), apply first then ask for a referral.
+  India lane kept as a switch. **One database backup** (2026-12-06: *"we need 1 backup for database"*): the
+  nightly job (`jobhunter/backup.py`, 00:30 IST) keeps one `data/backups/jobhunter-daily-*.db.zst`.
+  **launchd is the only scheduler** and `config.yaml schedule:` is the timetable (IST); `run.py schedule
+  check` must print "aligned"; `run.py schedule install <job>` loads only named, enabled jobs.
 - **Everything that runs reports through `scrape_run`** (WP2, 2026-12-06): `runs.track_run()` (re-exported in
   `scrapers/base.py`) — no scraper keeps its own stats; `pipeline.persist()` writes one row per board, every
   tick step is `tick.<step>`, each tick `tick:<kind>`. `health.py` decides green / amber / red / grey (config

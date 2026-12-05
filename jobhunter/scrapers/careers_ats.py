@@ -41,6 +41,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from jobhunter import CONFIG
 from jobhunter.scrapers import ashby, greenhouse, lever
 from jobhunter.scrapers.base import RawJob, html_to_text, looks_remote, parse_ts
 
@@ -406,6 +407,13 @@ API_FETCHERS = {
     "darwinbox": _darwinbox,
 }
 
+#: 2026-12-06 (master brief P0.4): boards whose terms or robots.txt forbid reading them — SmartRecruiters'
+#: API robots.txt admits only LinkedInBot. Neither their API nor their page is read (config
+#: sources.disabled_ats); the code stays, a config switch brings it back.
+DISABLED_ATS = frozenset(str(a).lower() for a in ((CONFIG.get("sources") or {}).get("disabled_ats") or []))
+for _a in DISABLED_ATS:
+    API_FETCHERS.pop(_a, None)
+
 # The board's own page, for the ones read as text — and for careers_url on every board.
 BOARD_PAGES = {
     "greenhouse": "https://job-boards.greenhouse.io/{slug}",
@@ -425,6 +433,8 @@ BOARD_PAGES = {
     "instahyre": "https://www.instahyre.com/jobs-at-{slug}/",
     "cutshort": "https://cutshort.io/company/{slug}/jobs",
 }
+for _a in DISABLED_ATS:
+    BOARD_PAGES.pop(_a, None)
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats.read_board(): (HIT, jobs) | (MISS, []) | (ERROR, why). Only for boards in API_FETCHERS.

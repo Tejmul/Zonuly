@@ -145,11 +145,13 @@ def test_an_ordinary_url_keeps_the_old_chain(quiet, monkeypatch):
 # ------------------------------------------------------------------ the job source
 
 
-def test_source_is_registered_and_switched_on():
+def test_source_is_registered_but_switched_off():
+    """2026-12-06 (master brief P0.4): the LinkedIn-jobs route is off — LinkedIn's terms forbid scraping.
+    The code stays registered; a config switch is the only way back."""
     from jobhunter.pipeline import enabled_sources
 
     assert REGISTRY["agent_reach"] == "jobhunter.scrapers.agent_reach"
-    assert "agent_reach" in enabled_sources()
+    assert "agent_reach" not in enabled_sources()
 
 
 def test_linkedin_hit_becomes_a_posting_named_by_its_own_title():
