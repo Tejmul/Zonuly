@@ -31,15 +31,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import yaml
 from sqlmodel import Session, select
 
 from jobhunter import CONFIG, ROOT
-from jobhunter import admission
+from jobhunter import admission, runs
 from jobhunter import normalize as norm
-from jobhunter.db import Company, Job, get_session, init_db
+from jobhunter.db import Company, Job, get_session, init_db, utcnow
 from jobhunter.scrapers import get_fetcher
 from jobhunter.scrapers.base import RawJob, make_client
 
@@ -59,6 +62,11 @@ class ScrapeStats:
     errors: dict[str, str] = field(default_factory=dict)
     # postings dropped because their company did not pass the admission gate, by reason
     rejected: dict[str, int] = field(default_factory=dict)
+    # 2026-12-06 (WP2): per board, when its fetch started (UTC) and how long it took — persist()
+    # turns these and its own counts into one scrape_run row per board
+    timing: dict[str, tuple[datetime, float]] = field(default_factory=dict)
+    # per board: fetched / kept / new / updated / admitted / unique — filled by persist()
+    by_source: dict[str, dict] = field(default_factory=dict)
 
     # ZONULY ▸ scraping ▸ data ingestion · scraping orchestration · filtering · dedup · persist ▸ pipeline.ScrapeStats.as_dict(): Return the scrape stats as a plain dict.
     def as_dict(self) -> dict:
@@ -71,6 +79,7 @@ class ScrapeStats:
             "per_source": self.per_source,
             "errors": self.errors,
             "rejected": self.rejected,
+            "by_source": self.by_source,
         }
 
 
@@ -106,7 +115,7 @@ def sync_companies() -> int:
                 continue
             company = verdict.existing
             if company is None:
-                company = Company(name=verdict.name)
+                company = Company(name=verdict.name, first_seen_source="companies.yaml")
                 seeded += 1
             admission.stamp(company)
             company.website = company.website or entry.get("website")
@@ -149,11 +158,14 @@ async def scrape_async(sources: list[str] | None = None) -> tuple[list[RawJob], 
             fetch = get_fetcher(name)
             if fetch is None:
                 return name, RuntimeError("scraper unavailable")
+            started, t0 = utcnow(), time.monotonic()
             try:
                 return name, await fetch(http, companies)
             except Exception as e:  # noqa: BLE001 — a broken source must not sink the run
                 log.exception("scraper %s failed", name)
                 return name, e
+            finally:
+                stats.timing[name] = (started, round(time.monotonic() - t0, 2))
 
         for name, result in await asyncio.gather(*(run(n) for n in names)):
             if isinstance(result, Exception):
@@ -200,7 +212,8 @@ def upsert_company(session: Session, job: RawJob, *, open_roles: int = 1) -> tup
         return None, verdict.reason
     company = verdict.existing
     if company is None:
-        company = Company(name=verdict.name)
+        # the board whose posting brought it in found it first (WP2: what judges a source)
+        company = Company(name=verdict.name, first_seen_source=job.source)
         session.add(company)
     admission.stamp(company, verdict if company.id is None else None)
 
@@ -237,8 +250,15 @@ def _domain_of(url: str | None) -> str | None:
 def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
     """Filter, dedup, and write to the DB. Existing rows are refreshed, never duplicated."""
     init_db()
+    batch_start = utcnow()
+    fetched_by = Counter(j.source for j in jobs)
     kept = [j for j in jobs if keep(j)]
     stats.kept = len(kept)
+    kept_by = Counter(j.source for j in kept)
+    new_by: Counter = Counter()
+    updated_by: Counter = Counter()
+    admitted_by: dict[str, set[int]] = {}
+    unique_by: dict[str, set[int]] = {}
 
     # in-batch dedup: same role often appears on both its ATS and an aggregator
     by_fp: dict[str, RawJob] = {}
@@ -266,6 +286,10 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
             if company is None:
                 continue   # the gate turned the company away: its postings are not stored
             cname = company.name
+            admitted_by.setdefault(j.source, set()).add(company.id)
+            if company.first_seen_at is not None and company.first_seen_at >= batch_start \
+                    and company.first_seen_source == j.source:
+                unique_by.setdefault(j.source, set()).add(company.id)   # created by this batch
 
             existing = session.exec(select(Job).where(Job.url == j.url)).first()
             if existing is None:
@@ -301,6 +325,7 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
                 existing.ppo_lpa = existing.ppo_lpa or pay.ppo_lpa
                 session.add(existing)
                 stats.updated += 1
+                updated_by[j.source] += 1
                 continue
 
             session.add(
@@ -328,13 +353,40 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
                 )
             )
             stats.inserted += 1
+            new_by[j.source] += 1
         session.commit()
+    _record_sources(stats, fetched_by, kept_by, new_by, updated_by, admitted_by, unique_by, batch_start)
 
     log.info(
         "persist: %d kept of %d scraped -> %d new, %d refreshed",
         stats.kept, stats.scraped, stats.inserted, stats.updated,
     )
     return stats
+
+
+def _record_sources(stats: ScrapeStats, fetched_by: Counter, kept_by: Counter, new_by: Counter,
+                    updated_by: Counter, admitted_by: dict, unique_by: dict, batch_start: datetime) -> None:
+    """One scrape_run row per board in this batch (2026-12-06, WP2) — every caller of persist()
+    (the tick, harvest, careers, the India boards…) reports through here, so no scraper keeps its
+    own stats. A board that failed in scrape_async gets a failed row; a board whose run is already
+    being tracked (runs.track_run with the same name) has the counts added to that run instead."""
+    sources = set(fetched_by) | set(stats.per_source) | set(stats.errors)
+    cur = runs.current()
+    for src in sorted(sources):
+        counts = {"fetched": fetched_by.get(src, 0), "new": new_by.get(src, 0), "updated": updated_by.get(src, 0),
+                  "admitted": len(admitted_by.get(src, ())), "unique": len(unique_by.get(src, ()))}
+        stats.by_source[src] = {**counts, "kept": kept_by.get(src, 0)}
+        err = stats.errors.get(src)
+        if cur is not None and cur.source == src:
+            cur.add(**counts)
+            if err:
+                cur.error(err)
+            continue
+        started, secs = stats.timing.get(src, (batch_start, None))
+        runs.record(src, "scrape", started_at=started, duration_s=secs, fetched=counts["fetched"],
+                    new_items=counts["new"], updated_items=counts["updated"], admitted_companies=counts["admitted"],
+                    unique_admitted_companies=counts["unique"], errors=1 if err else 0,
+                    error_sample=f"{src}: {err}" if err else None, detail={"kept": kept_by.get(src, 0)})
 
 
 # ZONULY ▸ scraping · data ingestion · filtering · dedup ▸ data ingestion · scraping orchestration · filtering · dedup · persist ▸ pipeline.scrape(): Job ingestion: seed companies, scrape all sources, then filter, dedup…

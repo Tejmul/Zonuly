@@ -1828,6 +1828,110 @@ def research(contact_id: int, job_id: int | None = None) -> dict:
 # ---------------------------------------------------------------- scraping health (the hourly audit)
 
 # ZONULY ▸ api route GET /api/audit · filtering · enrichment · monitoring ▸ api · fastapi controllers ▸ api.audit_report(): The last hourly audit (fill rates and their 1h/24h deltas, throughput, rejects,
+def _z(d: datetime | None) -> str | None:
+    """A UTC naive timestamp as ISO with Z, the way freshness() hands them to the dashboard."""
+    return d.isoformat() + "Z" if d else None
+
+
+def _run_row(r) -> dict:
+    """One scrape_run row as JSON."""
+    import json as _json
+
+    try:
+        detail = _json.loads(r.detail) if r.detail else None
+    except ValueError:
+        detail = r.detail
+    return {"id": r.id, "source": r.source, "kind": r.kind, "status": r.status, "tick_id": r.tick_id,
+            "started_at": _z(r.started_at), "finished_at": _z(r.finished_at), "duration_s": r.duration_s,
+            "fetched": r.fetched, "new_items": r.new_items, "updated_items": r.updated_items,
+            "admitted_companies": r.admitted_companies, "unique_admitted_companies": r.unique_admitted_companies,
+            "errors": r.errors, "error_sample": r.error_sample, "detail": detail}
+
+
+def _jsonable(obj):
+    """datetimes → ISO Z, recursively (health verdicts carry raw datetimes)."""
+    if isinstance(obj, datetime):
+        return _z(obj)
+    if isinstance(obj, dict):
+        return {k: _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_jsonable(v) for v in obj]
+    return obj
+
+
+@app.get("/api/runs")
+def runs_list(source: str | None = None, since_hours: float = 48, kind: str | None = None,
+              limit: int = Query(200, ge=1, le=2000)) -> dict:
+    """What ran (scrape_run, 2026-12-06 WP2): newest first, optionally one source / one kind, within
+    the last `since_hours`. Each row: status, counts, duration, the first errors."""
+    from jobhunter.db import ScrapeRun
+
+    since = utcnow() - timedelta(hours=since_hours)
+    q = select(ScrapeRun).where(col(ScrapeRun.started_at) >= since)
+    if source:
+        q = q.where(ScrapeRun.source == source)
+    if kind:
+        q = q.where(ScrapeRun.kind == kind)
+    with get_session() as session:
+        rows = session.exec(q.order_by(col(ScrapeRun.started_at).desc()).limit(limit)).all()
+    return {"since": _z(since), "runs": [_run_row(r) for r in rows]}
+
+
+@app.get("/api/sources/health")
+def sources_health() -> dict:
+    """Every source's verdict (green / amber / red / grey) with its reasons, what to do, and its
+    7-day numbers, plus a 14-day series of new items per source for the sparklines (health.py)."""
+    from jobhunter import health, metrics
+
+    now = utcnow()
+    with get_session() as session:
+        verdict = health.evaluate(session, now, probes=not access.PUBLIC)
+        series = metrics.new_items_by_day(session, now - timedelta(days=14))
+    days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(13, -1, -1)]
+    for src in verdict["sources"]:
+        by_day = series.get(src["source"]) or {}
+        src["new_items_14d"] = [{"day": d, "new": by_day.get(d, 0)} for d in days]
+    return _jsonable(verdict)
+
+
+@app.get("/api/funnel")
+def funnel_counts() -> dict:
+    """The pipeline as nested company counts, each step with its drop-off (metrics.funnel)."""
+    from jobhunter import metrics
+
+    with get_session() as session:
+        steps = metrics.funnel(session)
+    return {"steps": steps}
+
+
+@app.get("/api/today")
+def today_page() -> dict:
+    """The Today page in one call: what is broken (worst first, with what to do), new high-pay
+    companies in the last 24 h, the apply list, whether today's CSV is written, the headline counts."""
+    from jobhunter import health, metrics
+
+    now = utcnow()
+    day_ago = now - timedelta(hours=24)
+    with get_session() as session:
+        verdict = health.evaluate(session, now, probes=not access.PUBLIC)
+        local_midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        exp = metrics.last_export(session, now - (datetime.now() - local_midnight))
+        latest = metrics.last_export(session)
+        out = {
+            "at": _z(now),
+            "overall": verdict["overall"],
+            "broken": verdict["broken"],
+            "source_counts": verdict["counts"],
+            "new_companies_24h": metrics.new_companies_since(session, day_ago),
+            "new_high_pay_companies": metrics.new_high_pay_companies(session, day_ago),
+            "apply_list": next((c for c in verdict["pipeline"] if c["key"] == "apply_list"), None),
+            "csv_today": _run_row(exp) if exp else None,
+            "csv_latest": _run_row(latest) if latest else None,
+            "metrics": metrics.all_metrics(session),
+        }
+    return _jsonable(out)
+
+
 @app.get("/api/audit")
 def audit_report() -> dict:
     """The last hourly audit (fill rates and their 1h/24h deltas, throughput, rejects,
