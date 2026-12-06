@@ -374,7 +374,7 @@ def _exa_mcp_call(tool: str, args: dict, timeout: int) -> str | None:
 
 #: The free search backends — what an hourly job may use without spending money. Three
 #: independent engines, so one rate limit or bot check no longer takes search down.
-KEYLESS: tuple[str, ...] = ("jina-ddg", "jina-startpage", "exa-mcp", "agent-reach")
+KEYLESS: tuple[str, ...] = ("yahoo", "jina-ddg", "jina-startpage", "exa-mcp", "agent-reach")
 
 _JDDG_GAP_S = float(RESEARCH.get("jina_ddg_min_gap_seconds", 3.5))   # Jina keyless ≈ 20/min
 _jina_last = 0.0
@@ -386,7 +386,8 @@ _jina_lock = threading.Lock()
 _DDG_CHALLENGE_COOLDOWN_S = float(RESEARCH.get("ddg_challenge_cooldown_seconds", 1800))
 #: per engine read through Jina: consecutive failures and the cooldown they opened
 _kl_state: dict[str, dict] = {"jina-ddg": {"fails": 0, "cool_until": 0.0},
-                              "jina-startpage": {"fails": 0, "cool_until": 0.0}}
+                              "jina-startpage": {"fails": 0, "cool_until": 0.0},
+                              "yahoo": {"fails": 0, "cool_until": 0.0}}
 
 
 # ZONULY ▸ enrichment · web research layer ▸ enrichment · web research layer ▸ web._kl_cooling(): True while the named keyless search engine is in its cooldown window.
@@ -563,6 +564,100 @@ def _parse_jina_ddg(text: str, limit: int) -> list[SearchResult]:
     return out
 
 
+# ------------------------------------------------------------------ yahoo
+#
+# 2026-12-06: every other keyless engine had stopped answering (Jina's DDG route 403, Startpage empty, the
+# hosted Exa MCP rate-limited) and the LinkedIn people search found 0–1 people a day. Yahoo's public
+# results page answers a plain request with Bing's index, `site:linkedin.com/in` included: each hit is a
+# redirect link (RU=<the target>), the profile headline as the title, a snippet, and often a "Works For:"
+# fact, which becomes the "Experience:" line linkedin_public already reads. Paced (one request every
+# `yahoo_min_gap_seconds`, one at a time across threads); a 4xx/5xx counts as a failure and three in a row
+# rest it like the other engines.
+
+YAHOO = "https://search.yahoo.com/search"
+_YAHOO_GAP_S = float(RESEARCH.get("yahoo_min_gap_seconds", 4.0))
+_YAHOO_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+             "Version/17.0 Safari/605.1.15")
+_yahoo_last = 0.0
+_yahoo_lock = threading.Lock()
+_Y_BLOCK = re.compile(r'<div class="dd algo algo-sr[^"]*"')
+_Y_HREF = re.compile(r'<a [^>]*href="([^"]+)"')
+_Y_TITLE = re.compile(r"<h3[^>]*>(.*?)</h3>", re.S)
+_Y_SNIP = re.compile(r'<div class="compText[^"]*">(.*?)</div>', re.S)
+_Y_WORKS = re.compile(r"Works For:</label>\s*([^<]{2,120})<")
+_Y_DATE = re.compile(r"^\s*[A-Z][a-z]{2} \d{1,2}, \d{4}\s*·\s*")
+
+
+def _y_text(fragment: str) -> str:
+    import html as _html
+
+    return re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", "", fragment or ""))).strip()
+
+
+def _y_target(href: str) -> str:
+    """Yahoo's redirect link → the page it points to."""
+    import html as _html
+    from urllib.parse import unquote
+
+    href = _html.unescape(href)
+    m = re.search(r"/RU=([^/]+)/R[KS]=", href)
+    return unquote(m.group(1)) if m else href
+
+
+def _parse_yahoo(text: str, limit: int) -> list[SearchResult]:
+    """Parse a Yahoo results page into search results (title, URL, snippet). Pure."""
+    out: list[SearchResult] = []
+    starts = [m.start() for m in _Y_BLOCK.finditer(text or "")]
+    for i, a in enumerate(starts):
+        block = text[a: starts[i + 1] if i + 1 < len(starts) else len(text)]
+        href, title = _Y_HREF.search(block), _Y_TITLE.search(block)
+        if not href or not title:
+            continue
+        url = _y_target(href.group(1))
+        if not url.startswith("http") or "yahoo.com" in url.split("/")[2]:
+            continue                                     # Yahoo's own ads and navigation
+        snip_m = _Y_SNIP.search(block)
+        snip = _Y_DATE.sub("", _y_text(snip_m.group(1))) if snip_m else ""
+        works = _Y_WORKS.search(block)
+        if works:
+            snip = f"{snip}\nExperience: {_y_text(works.group(1))}".strip()
+        out.append(SearchResult(title=_y_text(title.group(1)), url=url, snippet=snip or None, source="yahoo"))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _yahoo_search(query: str, limit: int, timeout: int) -> list[SearchResult]:
+    """Keyless web search: Yahoo's public results page, paced. Network call."""
+    global _yahoo_last
+    if _kl_cooling("yahoo"):
+        _errors.append("yahoo: cooling down after repeated failures")
+        return []
+    with _yahoo_lock:
+        wait = _YAHOO_GAP_S - (time.monotonic() - _yahoo_last)
+        if wait > 0:
+            time.sleep(wait)
+        _yahoo_last = time.monotonic()
+    r = None
+    for attempt in range(2):                         # Yahoo answers an odd 500 with an empty body: one retry
+        try:
+            r = httpx.get(YAHOO, params={"p": query, "n": str(max(10, min(limit, 30)))}, timeout=timeout,
+                          headers={"User-Agent": _YAHOO_UA, "Accept-Language": "en-US,en;q=0.9"},
+                          follow_redirects=True)
+        except Exception as e:  # noqa: BLE001 — a dead channel is an answer, not a crash
+            _kl_fail("yahoo", f"{type(e).__name__}: {str(e)[:120]}")
+            return []
+        if r.status_code < 500 or attempt:
+            break
+        time.sleep(3)
+    if r.status_code >= 400 or not r.text:
+        _kl_fail("yahoo", f"HTTP {r.status_code}")
+        return []
+    results = _parse_yahoo(r.text, limit)
+    _kl_ok("yahoo", results)
+    return results
+
+
 # ------------------------------------------------------------------ search
 
 
@@ -629,11 +724,12 @@ def search(
             text = _exa_mcp_call("web_search_exa", {"query": query, "numResults": limit}, timeout)
             if text:
                 results = _parse_exa_text(text)
-        elif backend in ("jina-ddg", "jina-startpage"):
+        elif backend in ("jina-ddg", "jina-startpage", "yahoo"):
             if category or days or include_domains:
                 continue   # no index categories or date filter here; do not answer a different question
             tried.append(backend)
-            run = _jina_ddg_search if backend == "jina-ddg" else _jina_startpage_search
+            run = {"jina-ddg": _jina_ddg_search, "jina-startpage": _jina_startpage_search,
+                   "yahoo": _yahoo_search}[backend]
             results = run(query, limit, timeout)
         elif backend == "exa-api":
             tried.append(backend)

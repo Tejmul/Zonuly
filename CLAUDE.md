@@ -163,6 +163,13 @@ for the visual.
   New companies and roles are stamped `first_seen_*` by a db hook. Tests never record into the live DB
   (`runs.use_session`, conftest guard). The Reacher check is off in the tick (`tick.prove_addresses: false`,
   port 25 blocked here).
+- **LinkedIn is for finding people, not jobs** (2026-12-06: *"linkedin should be mainly used to scrap referals you
+  can easily find people once you have name of the company"*). Once a company is known, the people step searches
+  public LinkedIn profiles (`"Company" engineer site:linkedin.com/in`) through the keyless web search and reads the
+  name and role from the result — never a login, never the profile page. Since 2026-12-06 the first keyless engine
+  is Yahoo's public results page (`research/web._yahoo_search`): Jina's DDG route was 403, Startpage empty and the
+  Exa MCP rate-limited, and LinkedIn people had fallen from ~100–200 a day to 0–1. LinkedIn's job search stays off
+  (`sources.agent_reach`, `india_jobs.linkedin`): its guest search ignores the remote filter and 429s in two calls.
 - **No DSA cap** (2026-11-02: *"remove the cap of dsa we are in need of companies now"*). A DSA-heavy
   interview loop no longer parks a company (`decide.dsa.park: false`) and no longer drops it from the
   mixer (`mixer.max_dsa: 1.0`). DSA still lowers the `loop` probability, so those companies rank lower —
