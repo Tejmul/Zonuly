@@ -18,7 +18,8 @@ from jobhunter.db import Company, Job
 @pytest.mark.parametrize("title,status,ok", [
     ("AI Biologist - Cancer Biology (Applications)", "fresher", False),   # latch.bio: not engineering
     ("Software Engineer I", "fresher", True),
-    ("Software Engineer", "unknown", False),                               # level not stated
+    ("Software Engineer", "unknown", False),                               # P10.3: plain title, but no text read
+    ("Software Engineer II", "not_fresher", False),                        # level II, no years
     ("Senior Backend Engineer", "not_fresher", False),
     ("Data Annotator (freelance)", "fresher", False),                      # gig work
     ("Graduate Engineer Trainee", "fresher", True),

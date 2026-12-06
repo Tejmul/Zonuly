@@ -390,7 +390,7 @@ def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | No
     if when and now - when > timedelta(days=max_age):
         return f"posted over {max_age} days ago"
     if not fresher.eligible(job) or not norm.title_relevant(job.title):
-        return "not a fresher software role"
+        return "not a fresher / early-career software role"
     pol = rp.classify(job.location, job.description)
     if not pol.eligible and not (ALLOW_UNKNOWN_ELIGIBILITY and pol.label == rp.UNKNOWN):
         return f"cannot hire from India ({pol.label})"
@@ -409,8 +409,13 @@ def _role_for(contact: Contact, roles: list[Job]) -> Job:
     if rx:
         match = [j for j in roles if re.search(rx, j.title, re.I)]
         if match:
-            return max(match, key=lambda j: j.apply_score or 0)
-    return max(roles, key=lambda j: j.apply_score or 0)
+            return max(match, key=_role_rank)
+    return max(roles, key=_role_rank)
+
+
+def _role_rank(j: Job) -> tuple:
+    """apply_score first; at an equal score a fresher role beats an early-career one (P10.3)."""
+    return (j.apply_score or 0, getattr(j, "eligibility_level", None) == fresher.FRESHER)
 
 
 # ------------------------------------------------------------------ building a batch
@@ -432,7 +437,7 @@ def _skip(plan: Plan, why: str) -> None:
 
 def _eligible_roles(session, now: datetime, plan: Plan, company_ids: set[int] | None = None) -> dict[int, list[Job]]:
     stmt = select(Job).where(col(Job.closed_at).is_(None), col(Job.company_id).is_not(None),
-                             Job.fresher == fresher.FRESHER)
+                             fresher.eligible_clause(Job))
     if company_ids is not None:
         stmt = stmt.where(col(Job.company_id).in_(list(company_ids)))
     out: dict[int, list[Job]] = {}

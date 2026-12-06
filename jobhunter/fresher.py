@@ -25,10 +25,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from jobhunter import CONFIG
 from jobhunter import normalize as norm
 from jobhunter.needs import parse_experience
 
 FRESHER, NOT_FRESHER, UNKNOWN = "fresher", "not_fresher", "unknown"
+#: P10.3 (2026-12-07): the eligibility level Today's 10 and the CSV read — fresher | early_career | not_eligible.
+EARLY_CAREER, NOT_ELIGIBLE = "early_career", "not_eligible"
+ELIGIBLE_LEVELS = (FRESHER, EARLY_CAREER)
 
 # An engineering title, and gig work (moved here from confidence.py, which reads them too).
 ENG_TITLE = re.compile(r"\b(engineer(?:ing|s)?|developer|dev|sde|swe|programmer|architect|scientist|ml|machine learning|"
@@ -47,9 +51,14 @@ def engineering_title(title: str | None) -> bool:
 
 def eligible(job) -> bool:
     """The role a company must have before it is "ready to ask" or graded tier 1/2 (2026-12-05,
-    review issue 7): fresher by its own posting (Job.fresher) AND an engineering title. latch.bio
-    was #1 and "T1 ready to ask" on one "AI Biologist" role, scored 40/100 as not engineering."""
-    return getattr(job, "fresher", None) == FRESHER and engineering_title(getattr(job, "title", None))
+    review issue 7): an engineering title the posting opens to a fresher — and since P10.3 (2026-12-07)
+    to an early-career engineer too (Job.eligibility_level, see `level`). latch.bio was #1 and "T1 ready
+    to ask" on one "AI Biologist" role, scored 40/100 as not engineering."""
+    lvl = getattr(job, "eligibility_level", None)
+    if lvl is None:      # a row the hook has not levelled yet: work it out from what is stored
+        lvl = level(getattr(job, "title", None), None, getattr(job, "fresher", None),
+                    getattr(job, "fresher_why", None))
+    return lvl in ELIGIBLE_LEVELS
 
 #: In the TITLE these words say entry level.
 _TITLE_ENTRY = re.compile(
@@ -168,4 +177,97 @@ def classify(title: str | None, description: str | None = None) -> Verdict:
     return Verdict(UNKNOWN, "no experience level stated" if d.strip() else "no description to read", None)
 
 
-__all__ = ["FRESHER", "NOT_FRESHER", "UNKNOWN", "Verdict", "classify", "required_phd"]
+# ------------------------------------------------------------------ P10.3: the eligibility level
+
+def eligible_clause(Job):
+    """The SQL filter for an eligible role: the stored level, or — for a row not levelled yet — the old
+    fresher verdict (the hook levels every row it touches; scripts/classify_fresher.py --apply the rest)."""
+    from sqlalchemy import and_, or_
+    from sqlmodel import col
+
+    return or_(col(Job.eligibility_level).in_(ELIGIBLE_LEVELS),
+               and_(col(Job.eligibility_level).is_(None), col(Job.fresher) == FRESHER))
+
+
+#: Titles that are not software, whatever their level (software tech only, 2026-11-02).
+_HARDWARE_TITLE = re.compile(
+    r"\b(hardware|mechanical|electrical|electronics?|civil|chemical|asic|fpga|rtl|vlsi|analog|rf|pcb|silicon|"
+    r"firmware|embedded|manufacturing|robotics?|avionics|propulsion|optical|photonics?|mechatronics?)\b", re.I)
+#: Seniority words the brief keeps excluding (norm.is_senior also runs).
+_SENIOR_WORD = re.compile(r"\b(senior|sr\.?|sse|staff|principal|lead|leader|manager|architect|head|director|vp|"
+                          r"vice president|chief|distinguished|fellow)\b", re.I)
+#: Any level above the first: "Engineer II", "SDE-3", "L4", "SWE III".
+_LEVEL_UP = re.compile(r"\b(?:sde|swe|sdet|engineer|developer|programmer|level|l)[- ]?(?:ii|iii|iv|[2-9])\b(?![.\d])"
+                       r"|\b(?:ii|iii|iv)\b", re.I)
+#: Early-career title words beyond the fresher ones.
+_EARLY_TITLE = re.compile(
+    r"\bassociate\b[^,|/(]{0,30}\b(software|engineer|developer|sde|swe|programmer)\b|"
+    r"\b(software|backend|back[- ]end|frontend|front[- ]end|full[- ]?stack|data|ml|ai)\s+(?:engineer|developer)[,\s-]+associate\b|"
+    r"\bjunior\b|\bjr\.?\s|\bnew[- ]grad|\bgraduate (?:software )?(?:engineer|developer)|\bearly[- ]career\b|"
+    r"\bentry[- ]level\b|\bapprentice\b|\b(?:sde|swe)[- ]?(?:1|i)\b(?![- ]?(?:ii|2))|"
+    r"\b(?:software )?engineer[- ](?:1|i)\b(?![- ]?(?:ii|2))", re.I)
+#: An engineering role named plainly: "Software Engineer", "Backend Developer", "AI Engineer".
+_PLAIN_ENG = re.compile(r"\b(engineer|developer|sde|swe|programmer)\b", re.I)
+#: The posting opens the role to the first two years.
+_DESC_EARLY = re.compile(
+    r"\b0\s*(?:-|–|—|to)\s*[12]\s*(?:\+\s*)?(?:years?|yrs?)\b|\b1\s*(?:-|–|—|to)\s*2\s*(?:years?|yrs?)\b|"
+    r"\b(?:up to|upto|less than|under|at most|maximum of)\s*(?:1|2|one|two)\s*(?:years?|yrs?)\b|"
+    r"\brecent (?:college |university )?grad(?:uate)?s?\b|\bnew[- ]grad(?:uate)?s?\b|\bearly[- ]career\b", re.I)
+PLAIN_NEEDS_TEXT = bool(((CONFIG.get("eligibility") or {}).get("plain_title_needs_description", True)))
+_INTERN = re.compile(r"\bintern(?:ship)?s?\b", re.I)
+_WHY_YEARS = re.compile(r"asks (\d+(?:\.\d+)?)")
+
+
+def _min_years(description: str | None, why: str | None) -> float | None:
+    """The lowest years bar the posting sets — from its text, or, when the text was read once and dropped
+    (P0.2), from the stored verdict ("asks 3+ years")."""
+    if description:
+        y = parse_experience(description).min_years
+        if y is not None:
+            return y
+    m = _WHY_YEARS.search(why or "")
+    return float(m.group(1)) if m else None
+
+
+def level(title: str | None, description: str | None = None, status: str | None = None,
+          why: str | None = None) -> str:
+    """fresher | early_career | not_eligible for one role (P10.3, 2026-12-07).
+
+    `status` / `why` are the fresher verdict (classify), worked out here when not given. Early career is an
+    engineering title with no seniority word and no level above I, at a posting that does not ask 3+ years:
+    an early title (Associate Software Engineer, Junior, SDE-1, New Grad …), a posting that says 0–2 years /
+    up to 2 years / recent graduate, or a plain title ("Backend Engineer"). Senior / lead / manager /
+    architect titles, 3+ years, PhD and scientist roles, hardware and non-software stay out."""
+    t = (title or "").strip()
+    if status is None:
+        v = classify(t, description)
+        status, why = v.status, v.why
+    # "intern" alone is not an engineering word here: "Marketing Intern" is not a software role
+    if not t or not engineering_title(_INTERN.sub(" ", t)) or _HARDWARE_TITLE.search(t):
+        return NOT_ELIGIBLE
+    if status == FRESHER:
+        return FRESHER
+    w = (why or "").lower()
+    if w.startswith(("scientist", "requires a phd")):
+        return NOT_ELIGIBLE
+    if (norm.is_senior(t) or _SENIOR_WORD.search(t)) and not _TITLE_STRONG.search(t):
+        return NOT_ELIGIBLE
+    years = _min_years(description, why)
+    if years is not None and years >= 3:
+        return NOT_ELIGIBLE
+    d = (description or "")[:12000]
+    desc_early = bool(_DESC_EARLY.search(d)) or "0–2" in w or "0-2" in w or "1–2" in w
+    if _LEVEL_UP.search(t) and not _LEVEL_ONE_OR_TWO.search(t):
+        return EARLY_CAREER if desc_early else NOT_ELIGIBLE
+    if _EARLY_TITLE.search(t) or desc_early:
+        return EARLY_CAREER
+    # a plain title needs a posting that was read and did not ask 3+ years: with no text at all nobody has
+    # seen the bar ("said, never assumed") — eligibility.plain_title_needs_description, on by default
+    read = bool(d.strip()) or (bool(w) and not w.startswith("no description"))
+    if _PLAIN_ENG.search(t) and (read or not PLAIN_NEEDS_TEXT):
+        return EARLY_CAREER
+    return NOT_ELIGIBLE
+
+
+__all__ = ["FRESHER", "NOT_FRESHER", "UNKNOWN", "EARLY_CAREER", "NOT_ELIGIBLE", "ELIGIBLE_LEVELS", "Verdict",
+           "classify", "level", "eligible", "required_phd"]

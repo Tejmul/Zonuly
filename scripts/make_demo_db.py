@@ -157,6 +157,13 @@ def slim(con: sqlite3.Connection, existing: set[str]) -> dict:
                               "where (closed_at is not null or fresher = 'not_fresher') "
                               "and (description is not null or selection_why is not null)")
             out["closed_or_not_fresher_texts_dropped"] = cur.rowcount
+        # 2026-12-07 (P10.3): the same for open roles judged not eligible at any level (fresher / early career
+        # are what Today's 10 and the CSV read) — the 12-07 snapshot was 240 MB of a 235 MB limit
+        if "eligibility_level" in cols:
+            cur = con.execute("update job set description = null, selection_why = null "
+                              "where eligibility_level = 'not_eligible' "
+                              "and (description is not null or selection_why is not null)")
+            out["not_eligible_texts_dropped"] = cur.rowcount
     compacted = 0
     for table, column in _JSON_COLUMNS:
         if table not in existing:
