@@ -287,3 +287,57 @@ def test_verify_holds_no_session_while_it_reads_the_network(eng, monkeypatch):
     out = asyncio.run(d._verify(ids, deadline=1e12))
     assert out["checked"] == 60 and out["dead"] == 60
     assert open_now["max_during_read"] == 0
+
+
+def test_the_run_counts_verified_boards_and_survives_a_failing_report(monkeypatch):
+    """2026-12-06: index.verify checked 21,440 boards and its row said 0 new; a report() error after verify had
+    failed the whole index.discover run."""
+    from contextlib import contextmanager
+
+    rows: list[dict] = []
+
+    class Rec:
+        def __init__(self, name):
+            self.row = {"source": name}
+            rows.append(self.row)
+
+        def absorb(self, out):
+            self.row.update(out)
+
+        def add(self, **kw):
+            self.row.update(kw)
+
+        def fail(self, e):
+            self.row["failed"] = str(e)
+
+    @contextmanager
+    def track(name, kind=None):
+        yield Rec(name)
+
+    async def ok(http, found):
+        return {}
+
+    class Client:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *a):
+            return False
+
+    monkeypatch.setattr(d.runs, "track_run", track)
+    monkeypatch.setattr(d, "make_client", lambda: Client())
+    monkeypatch.setattr(d, "_hn", ok)
+    monkeypatch.setattr(d, "_yc", ok)
+    monkeypatch.setattr(d, "_workable", ok)
+    monkeypatch.setattr(d, "store_candidates", lambda found: {})
+    monkeypatch.setattr(d, "seed_names", lambda found, budget_s: {"probed": 0})
+    monkeypatch.setattr(d, "verify", lambda budget_s: {"checked": 120, "live": 7, "dead": 3, "verified_ids": [1]})
+
+    def boom():
+        raise TimeoutError("QueuePool limit of size 5 overflow 10 reached")
+
+    monkeypatch.setattr(d, "report", boom)
+    out = d.run(budget_s=60, commoncrawl=False)
+    v = next(r for r in rows if r["source"] == "index.verify")
+    assert v["fetched"] == 120 and v["new"] == 7 and "verified_ids" not in v
+    assert "QueuePool" in out["report"]["error"] and out["verify"]["live"] == 7
