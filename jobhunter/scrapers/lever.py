@@ -38,11 +38,10 @@ def _salary(posting: dict) -> str | None:
 
 
 # ZONULY ▸ lever scraping · scraping ▸ scraping · data ingestion ▸ lever.fetch_board(): Scrape every posting on one Lever board via its public API into RawJobs (network call).
-async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | None = None) -> list[RawJob]:
-    """Scrape every posting on one Lever board via its public API into RawJobs (network call)."""
-    data = await get_json(http, API.format(slug=slug))
+def parse_board(data, slug: str, company_name: str | None = None) -> list[RawJob] | None:
+    """A Lever board's JSON (a list of postings) as RawJobs; None when it is not one."""
     if not isinstance(data, list):
-        return []
+        return None
     name = company_name or slug
     out: list[RawJob] = []
     for j in data:
@@ -74,7 +73,14 @@ async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | No
                 ats_slug=slug,
             )
         )
+        out[-1].extra["ats_id"] = str(j.get("id") or "")
+        out[-1].extra["posted_at_source"] = "board" if j.get("createdAt") else "first_seen"
     return out
+
+
+async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | None = None) -> list[RawJob]:
+    """Scrape every posting on one Lever board via its public API into RawJobs (network call)."""
+    return parse_board(await get_json(http, API.format(slug=slug)), slug, company_name) or []
 
 
 # ZONULY ▸ lever scraping · scraping ▸ scraping · data ingestion ▸ lever.fetch(): Scrape all Lever boards listed in the companies config and return their jobs.

@@ -38,7 +38,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from jobhunter import CONFIG
 
@@ -82,6 +82,9 @@ _TITLE_EXCLUDE = re.compile(
     r"designer|design|ux|ui designer|content|writer|copywriter|"
     r"support|success|solutions? (?:consultant|architect)|"
     r"mechanical|electrical|civil|chemical|hardware|firmware|asic|rf\b|optical|"
+    # 2026-12-06 (P4): "Electro Optics Engineering Intern", "Lab Engineer/Assistant-Electronics"
+    r"electronics?|optics?|electro[- ]?optic\w*|photonics?|vlsi|semiconductor|pcb|analog|"
+    r"lab (?:engineer|assistant|technician|associate)|laboratory|"
     r"technician|field|quality|qa manager|"
     r"apprentice|co[- ]?op)\b",
     re.I,
@@ -92,11 +95,146 @@ _TITLE_EXCLUDE = re.compile(
 # unpaid/low-paid kind, and that is decided by the stipend bar in targeting.py, not
 # by the title.
 _INTERNSHIP_RE = re.compile(r"\b(intern|internship|trainee|industrial training|summer analyst)\b", re.I)
-_SENIORITY = re.compile(r"\b(senior|sr\.?|lead|principal|staff|architect|l[4-9]\b|iii|iv|v\b)\b", re.I)
+_SENIORITY = re.compile(r"\b(senior|sr\.?|lead|principal|staff|architect|l[4-9]\b|iii|iv|v\b|sse|ssde)\b"
+                        # 2026-12-06 (P4): "BDC Platform Administrator 7+" — N+ years in a title, N >= 3
+                        r"|(?<![\w.])(?:[3-9]|[1-9]\d)\s*\+(?!\+)\s*(?:(?:years?|yrs?|exp\w*)\b|\)?\s*$)", re.I)
 # We are freshers (Tejmul, 2026-09-03): senior-titled roles are still scraped and kept —
 # a company hiring seniors is a company hiring — but they are flagged (Job.is_senior)
 # and the queue, counts and page put fresher roles first. The hard drop is opt-in.
 EXCLUDE_SENIOR = bool(_S.get("exclude_senior", False))
+
+
+# ---------------------------------------------------------------- title cleaning (2026-12-06, master brief P4)
+# The defects of Tejmul's last CSV, each fixed here: "Forward Deployed AI Engineer 292 days ago",
+# "Tracxn - Backend Developer", "Lab Engineer/Assistant-Electronics ...", "DATA SCIENTIST",
+# "Multiple Engineering Positions".
+
+_AGO = re.compile(r"\s*[-–—|·•,(]?\s*(?:posted\s*:?\s*)?(?P<n>\d+|an?|one)\+?\s*(?P<u>minute|min|hour|hr|day|week|wk|month|mo|year|yr)s?"
+                  r"\s+ago\b\)?.*$", re.I)
+_POSTED = re.compile(r"\s*[-–—|·•,(]?\s*(?:posted\s+(?:today|yesterday|just now|on\s+\S+(?:\s+\S+){0,2})|just posted|"
+                     r"today|yesterday)\)?\s*$", re.I)
+_BADGE = re.compile(r"^\s*(?:new|hot|urgent|featured)\s*[!:|•·-]\s*|\s*[-–—|•·(]\s*(?:new|hot|urgent|featured)\)?\s*$"
+                    r"|\s+\bnew\s*$", re.I)
+_COUNT = re.compile(r"\s*(?:\(\d+\)|[-–—|]?\s*\d+\s+(?:openings?|positions?|vacanc(?:y|ies)|roles?))\s*$", re.I)
+_TRUNCATED = re.compile(r"(?:\.\.\.|…)\s*$")
+_PLACEHOLDER = re.compile(
+    r"^\s*(?:multiple|various|several|many|general|open|future|other)\s+(?:engineering\s+|tech(?:nical)?\s+|software\s+)?"
+    r"(?:positions?|roles?|openings?|opportunities|applications?|vacancies)\b"
+    r"|\b(?:talent (?:pool|community|network)|general application|open application|speculative application|"
+    r"don'?t see (?:a|the) (?:role|position)|submit (?:your|a) (?:resume|cv)|expression of interest)\b", re.I)
+#: written in capitals whatever the case of the title around them
+_ACRONYMS = {"ai", "ml", "aws", "gcp", "sre", "sde", "sdet", "swe", "qa", "ui", "ux", "api", "apis", "nlp", "llm",
+             "llms", "it", "sql", "bi", "etl", "hr", "cv", "gpu", "ii", "iii", "iv", "ios", "ar", "vr", "erp", "crm",
+             "saas", "devops", "mlops", "genai", "fullstack", "r&d", "dsa", "cto", "vp", "rf", "iot", "ci", "cd",
+             "ai/ml", "ml/ai", "ui/ux", "k8s", "db", "dba", "seo", "sap", "net", "php", "c#", "c++"}
+_SPECIAL_CASE = {"ios": "iOS", "devops": "DevOps", "mlops": "MLOps", "genai": "GenAI", "saas": "SaaS",
+                 "fullstack": "Fullstack", "k8s": "K8s", "net": ".NET", "php": "PHP"}
+_EXP_HINT = re.compile(r"\b\d+\s*(?:\+|(?:-|–|to)\s*\d+)?\s*(?:years?|yrs?)\b", re.I)
+_LEAD_BULLET = re.compile(r"^\s*(?:[-–—•·*>]+|\d+[.)])\s+")
+_UNITS_DAYS = {"minute": 0, "min": 0, "hour": 0, "hr": 0, "day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30,
+               "year": 365, "yr": 365}
+_CO_SUFFIX = re.compile(r"\b(?:inc|ltd|llc|pvt|private|limited|technologies|technology|labs?|software|solutions|"
+                        r"systems|corp(?:oration)?|co|gmbh|ai|hq|group)\b\.?", re.I)
+
+
+@dataclass
+class CleanTitle:
+    title: str
+    ago_days: int | None = None          # "292 days ago" read off the title: a fallback posted_at
+    truncated: bool = False              # a list page cut it ("…"): never store it as a role title
+    placeholder: bool = False            # "Multiple Engineering Positions": not a role
+    exp_hint: str | None = None          # "5+ years" cut off with the date text: still a seniority signal
+    fixes: list[str] = field(default_factory=list)
+
+
+def _company_variants(company: str | None) -> list[str]:
+    c = (company or "").strip()
+    if not c:
+        return []
+    out = {c, _CO_SUFFIX.sub("", c).strip(" ,.-")}
+    return sorted((v for v in out if len(v) >= 2), key=len, reverse=True)
+
+
+def _case(title: str) -> str:
+    letters = [ch for ch in title if ch.isalpha()]
+    if len(letters) < 4 or not all(ch.isupper() for ch in letters):
+        return title
+
+    def word(w: str) -> str:
+        low = w.lower()
+        core = low.strip("()[]{}:,.;")
+        if core != low and core:                              # "(LATM)" → the word inside the brackets
+            inner = w.strip("()[]{}:,.;")
+            if w.startswith("(") and len(inner) <= 5:
+                return w                                      # a short bracketed code: (LATM), (QVAC)
+            return w.replace(inner, word(inner))
+        if low in _SPECIAL_CASE:
+            return _SPECIAL_CASE[low]
+        if len(low) <= 3 and low.isalpha() and low not in ("of", "and", "for", "the", "in", "at", "to", "a",
+                                                           "an", "new", "big", "web", "app", "lab"):
+            return w                                          # GTM, SWE: short capitals are acronyms
+        if low in _ACRONYMS:
+            return w.upper()
+        if "/" in w or "-" in w:
+            sep = "/" if "/" in w else "-"
+            return sep.join(word(p) for p in w.split(sep))
+        return w[:1].upper() + w[1:].lower() if low not in ("of", "and", "for", "the", "in", "at", "to", "a", "an", "&") \
+            else low
+    words = title.split()
+    out = [word(w) for w in words]
+    if out and words[0].lower() not in _SPECIAL_CASE:
+        out[0] = out[0][:1].upper() + out[0][1:]
+    return " ".join(out)
+
+
+def clean_title(title: str | None, company: str | None = None) -> CleanTitle:
+    """The title as a person would write it: no 'N days ago', no 'Posted …', no 'New' badge, no
+    trailing count, no company name glued on, sentence case for an all-capitals title (acronyms
+    kept). Says whether it was cut short ('…') or is a placeholder, and the age the text stated."""
+    t = re.sub(r"\s+", " ", (title or "")).strip()
+    out = CleanTitle(title=t)
+    if not t:
+        return out
+    if _LEAD_BULLET.match(t):
+        t = _LEAD_BULLET.sub("", t)
+        out.fixes.append("bullet")
+    m = _AGO.search(t)
+    if m and m.start() > 0:
+        n = m.group("n").lower()
+        num = 1 if n in ("a", "an", "one") else int(n)
+        out.ago_days = num * _UNITS_DAYS.get(m.group("u").lower(), 1)
+        hint = _EXP_HINT.search(t[m.start():])
+        out.exp_hint = hint.group(0) if hint else None
+        t = t[:m.start()].strip(" -–—|·•,(")
+        out.fixes.append("date text")
+    for rx, fix in ((_POSTED, "posted text"), (_BADGE, "badge"), (_COUNT, "count")):
+        if not rx.search(t):
+            continue
+        new = rx.sub("", t).strip(" -–—|·•,")
+        if new and new != t:
+            t = new
+            out.fixes.append(fix)
+    for v in _company_variants(company):
+        pre = re.compile(rf"^\s*{re.escape(v)}\s*(?:[-–—:|·•]|\s+is\s+hiring\b:?|\s+hiring\b:?)\s*", re.I)
+        post = re.compile(rf"\s*(?:[-–—|·•@]|\s+at)\s*{re.escape(v)}\s*$", re.I)
+        new = post.sub("", pre.sub("", t)).strip(" -–—|·•,")
+        if new and new != t and len(new) >= 3:
+            t = new
+            out.fixes.append("company name")
+            break
+    cased = _case(t)
+    if cased != t:
+        t = cased
+        out.fixes.append("capitals")
+    out.title = t
+    out.truncated = bool(_TRUNCATED.search(t))
+    out.placeholder = bool(_PLACEHOLDER.search(t))
+    return out
+
+
+def is_placeholder(title: str | None) -> bool:
+    """'Multiple Engineering Positions', 'General Application', 'Talent Pool' — not a role."""
+    return bool(_PLACEHOLDER.search(title or ""))
 
 
 # ZONULY ▸ filtering · normalization · dedup fingerprint · salary ▸ filtering · normalization · dedup fingerprint · salary ▸ normalize.is_internship(): Does this posting describe an internship rather than a full-time ro…

@@ -1752,11 +1752,14 @@ app.add_typer(tick_app, name="tick")
 
 # ZONULY ▸ scheduler · tick · lock ▸ cli entry point ▸ run.tick_run(): Run one bounded slice now (what launchd calls). Takes the lock; skips if another tick is running.
 @tick_app.command("run")
-def tick_run(kind: str = typer.Option("free", help="free | paid | all | send | apify | shortlist")) -> None:
+def tick_run(kind: str = typer.Option("free", help="free | paid | all | send | apify | shortlist"),
+             budget: int = typer.Option(0, help="seconds for this run only (0 = tick.budget_seconds) — a short hand run")) -> None:
     """Run one bounded slice now (what launchd calls). Takes the lock; skips if another tick is running."""
     _setup_logging()
     from jobhunter import tick
 
+    if budget > 0:
+        tick.BUDGET_S = budget
     _echo(tick.run(kind))
 
 
@@ -1765,10 +1768,13 @@ def tick_run(kind: str = typer.Option("free", help="free | paid | all | send | a
 def tick_install() -> None:
     """Write and load the LaunchAgents: com.zonuly.tick.free (every 10 min + on wake), .paid (daily 06:15 + on login),
     .send (every 5 min: approved mail whose warm-up slot is due), com.zonuly.referrals (the referral job, every
-    15 min, its own lock), plus the hourly audit."""
-    from jobhunter import tick
+    15 min, its own lock), plus the hourly audit.
 
-    _echo(tick.install())
+    RETIRED 2026-12-06 (master brief P0.3/P0.4): it loads .send, .paid and the referral job. The timetable is
+    config `schedule:` and `run.py schedule install <job>` loads only named, enabled jobs."""
+    _echo({"refused": "tick install is retired — it would load tick.send and the paid jobs. "
+                      "Use: run.py schedule check, then run.py schedule install tick.free audit backup"})
+    raise typer.Exit(1)
 
 
 # ZONULY ▸ scheduler · tick ▸ cli entry point ▸ run.tick_uninstall(): Unload and remove both LaunchAgents.
@@ -1787,6 +1793,91 @@ def tick_status() -> None:
     from jobhunter import tick
 
     _echo(tick.status())
+
+
+# ---------------------------------------------------------------- P5 / P6: the CSV and Today's 10
+
+csv_app = typer.Typer(add_completion=False, help="P5: his 7-column CSV for n8n — ZoNuLy never sends")
+app.add_typer(csv_app, name="csv")
+
+
+@csv_app.command("make")
+def csv_make(kind: str = typer.Option("cold", help="cold | applied"),
+             limit: int = typer.Option(0, help="at most this many rows (0 = csv.rows_per_csv)"),
+             dry_run: bool = typer.Option(False, "--dry-run", help="choose and validate, write nothing"),
+             no_recheck: bool = typer.Option(False, "--no-recheck", help="skip the board re-read")) -> None:
+    """Choose the rows (csvout.build), validate them, and — without --dry-run — write
+    data/csv_generated/ZoNuLy-<kind>-<date>-<rows>.csv and record the batch."""
+    _setup_logging()
+    from jobhunter import csvout, runs
+
+    with runs.track_run(f"csv.{kind}", kind="export") as rec:
+        plan = csvout.build(kind, limit=limit or None, recheck=not no_recheck)
+        out = {"summary": csvout.summary(plan)}
+        if not dry_run:
+            out["write"] = csvout.write(plan)
+        rec.absorb({"rows": len(plan.rows), "dry_run": dry_run})
+    _echo(out)
+
+
+@csv_app.command("results")
+def csv_results(path: Path, dry_run: bool = typer.Option(False, "--dry-run")) -> None:
+    """Import his n8n results sheet (same as scripts/import_send_results.py)."""
+    from jobhunter import csvout, runs
+
+    with runs.track_run("csv.import_results", kind="export") as rec:
+        out = csvout.import_results(path, dry_run=dry_run)
+        rec.absorb(out)
+    _echo(out)
+
+
+today10_app = typer.Typer(add_completion=False, help="P6: Today's 10 — the roles to apply to this morning")
+app.add_typer(today10_app, name="today10")
+
+
+@today10_app.command("run")
+def today10_run(no_recheck: bool = typer.Option(False, "--no-recheck"),
+                no_links: bool = typer.Option(False, "--no-links", help="skip the apply-link check"),
+                redo: bool = typer.Option(False, "--redo", help="supersede today's untouched suggestions first")) -> None:
+    """Make (or top up) today's list; writes data/reports/today10_<date>.md."""
+    _setup_logging()
+    from jobhunter import runs, today10
+
+    with runs.track_run("today10", kind="export") as rec:
+        out = today10.run(recheck=not no_recheck, link_check=not no_links, redo=redo)
+        rec.absorb(out)
+    _echo(out)
+
+
+@today10_app.command("list")
+def today10_list(day: str = typer.Option("", help="YYYY-MM-DD; empty = every live suggestion")) -> None:
+    """The cards, as the Apply page shows them."""
+    from jobhunter import today10
+    from jobhunter.db import get_session, init_db
+
+    init_db()
+    with get_session() as s:
+        _echo({"cards": today10.listing(s, day=day or None), "counts": today10.counts(s)})
+
+
+@today10_app.command("mark")
+def today10_mark(app_id: int, status: str, note: str = typer.Option("", help="why")) -> None:
+    """applied | skipped | not_eligible (applied queues the company's free people search)."""
+    from jobhunter import today10
+
+    if status not in today10.BUTTONS:
+        _echo({"error": f"status must be one of {today10.BUTTONS}"})
+        raise typer.Exit(1)
+    _echo(today10.mark(app_id, status, note=note or None))
+
+
+@today10_app.command("people")
+def today10_people(limit: int = typer.Option(2)) -> None:
+    """Run the free people search now for companies he applied to."""
+    _setup_logging()
+    from jobhunter import today10
+
+    _echo(today10.people_step(limit))
 
 
 # ---------------------------------------------------------------- referrals

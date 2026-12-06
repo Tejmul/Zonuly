@@ -34,7 +34,7 @@ import logging
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import yaml
 from sqlmodel import Session, select
@@ -191,6 +191,14 @@ def keep(job: RawJob) -> bool:
     job.title = norm.fix_mojibake(job.title) or job.title
     job.location = norm.fix_mojibake(job.location)
     job.description = norm.fix_mojibake(job.description)
+    # P4 (2026-12-06): the title as a person writes it; a title a list page cut short ("…") is not stored
+    clean = norm.clean_title(job.title, job.company_name)
+    if clean.truncated or not clean.title:
+        return False
+    job.title = clean.title
+    if job.posted_at is None and clean.ago_days is not None:
+        job.posted_at = utcnow() - timedelta(days=clean.ago_days)
+        job.extra["posted_at_source"] = "text"
     if not norm.title_relevant(job.title):
         return False
     if not norm.location_ok(job.location, job.remote):
@@ -328,6 +336,10 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
                 existing.remote_anywhere = existing.remote_anywhere or norm.remote_anywhere(j.location, j.description)
                 existing.stipend_inr_month = existing.stipend_inr_month or pay.stipend_inr_month
                 existing.ppo_lpa = existing.ppo_lpa or pay.ppo_lpa
+                # P1: listed again. A role a board snapshot closed is reopened only by that board (poller)
+                existing.last_seen_at = batch_start
+                if existing.posted_at is None and j.posted_at is not None:
+                    existing.posted_at, existing.posted_at_source = j.posted_at, _posted_source(j)
                 session.add(existing)
                 stats.updated += 1
                 updated_by[j.source] += 1
@@ -358,6 +370,9 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
                     remote_anywhere=norm.remote_anywhere(j.location, j.description),
                     stipend_inr_month=pay.stipend_inr_month,
                     ppo_lpa=pay.ppo_lpa,
+                    last_seen_at=batch_start,
+                    missing_count=0,
+                    posted_at_source=_posted_source(j),
                 )
             )
             stats.inserted += 1
@@ -373,6 +388,11 @@ def persist(jobs: list[RawJob], stats: ScrapeStats) -> ScrapeStats:
         stats.kept, stats.scraped, stats.inserted, stats.updated,
     )
     return stats
+
+
+def _posted_source(j: RawJob) -> str:
+    """P1: where posted_at came from — the board's own date, text on the page, or our first sight of it."""
+    return j.extra.get("posted_at_source") or ("board" if j.posted_at else "first_seen")
 
 
 def _record_sources(stats: ScrapeStats, fetched_by: Counter, kept_by: Counter, new_by: Counter,

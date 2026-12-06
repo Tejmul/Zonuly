@@ -57,8 +57,11 @@ class HunterResult:
 
 # ZONULY ▸ people search · referrers · hunter.io ▸ people · contact discovery · email proof ▸ hunter.available(): True when a Hunter.io API key is configured.
 def available() -> bool:
-    """True when a Hunter.io API key is configured."""
-    return bool(API_KEY)
+    """True when a Hunter.io API key is configured AND paid calls are allowed (checkpoint A, 2026-12-06:
+    the budget is $0 — research.paid_backends)."""
+    from jobhunter.research.backends import paid_allowed
+
+    return bool(API_KEY) and paid_allowed()
 
 
 # ZONULY ▸ people search · referrers · hunter.io · budget · cost ▸ people · contact discovery · email proof ▸ hunter._month_key(): Return the current UTC month as YYYY-MM, the key of the Hunter budget counter.
@@ -119,8 +122,8 @@ _PATTERN_MAP = {
 
 # ZONULY ▸ people search · referrers · hunter.io · budget · cost ▸ people · contact discovery · email proof ▸ hunter.domain_search(): One Hunter lookup. Returns None if unconfigured or out of monthly budget.
 async def domain_search(http: httpx.AsyncClient, domain: str) -> HunterResult | None:
-    """One Hunter lookup. Returns None if unconfigured or out of monthly budget."""
-    if not API_KEY:
+    """One Hunter lookup. Returns None if unconfigured, paid calls are off, or out of monthly budget."""
+    if not available():
         return None
     if budget_left() <= 0:
         log.info("hunter: monthly budget exhausted, skipping %s", domain)

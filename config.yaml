@@ -122,6 +122,24 @@ matching:
   fit_prefilter_percentile: 70
   high_match_threshold: 65
 targeting:
+  # 2026-12-06 (master brief standing decisions 1–2, P7): global remote, pay first. The hard filter is
+  # "can this company hire someone living in India?" (jobhunter/remote_policy.py). No sponsorship term.
+  scope: global_remote
+  pay_floor_usd: 24000
+  pay_target_usd: 50000
+  pay_upside_usd: 100000
+  india_lane: true             # the BLR/HYD lane and its ₹20 LPA rule (india.pay_proved) — a switch
+  allow_unknown_eligibility: false   # CSV / Today's 10: a role whose posting does not say it can hire from India
+  unknown_pay_min_score: 45    # CSV / Today's 10: a role with no stated pay needs a company_score this high
+  fx_usd:                      # units of each currency per 1 USD (static; tests fail when fx_updated is > 60 days old)
+    USD: 1.0
+    INR: 88.0
+    EUR: 0.93
+    GBP: 0.79
+    CAD: 1.38
+    AUD: 1.52
+    SGD: 1.30
+  fx_updated: "2026-12-06"
   # 2026-10-26, Tejmul: "even if the intern is giving 40k and 50k as stipend … while converting
   # into PPO … at least the cap is 20, so maybe if it gives 30, 40, sab chalega".
   # Stipend: "if it is less than 40, I don't think that company is giving 20+ LPA" — a hard bar.
@@ -777,6 +795,9 @@ contacts:
   hunter_api_key: ''
   smtp_verify: false
 outreach:
+  links:                       # 2026-12-06 (P5): from his last sheet — the CSV message keeps them in <angle brackets>
+    resume: https://drive.google.com/file/d/1ir1hACEnRel4hQN2sQmjcHYRrmGkFxeI/view
+    linkedin: https://www.linkedin.com/in/tejmulmovin-softwareengineer/
   followup_after_days: 5
   max_followups: 1
   asks_per_company: 2       # open referral asks at one company at once (2026-10-17: Sarvam, two the same day)
@@ -1118,6 +1139,74 @@ health:
 backup:
   keep_newest: 1
   keep_weeks: 0
+# 2026-12-06 (master brief P7): the pay-first company score (jobhunter/company_score.py). Weights, prior and
+# the factor for a posted midpoint that is not India-eligible.
+scoring:
+  version: "2026-12-06.4"
+  w_pay: 0.60
+  w_conversion: 0.25
+  w_remote: 0.15
+  prior: 0.30
+  other_mid_factor: 0.6
+  # 2026-12-06: reposters and recruiters the first live score put on top (company_score.not_employer also reads
+  # names like "… Jobs", "Talent IT Solutions", "Staffing"). Gated to 0, still shown.
+  not_employers: [DevsUnite, Komal Baria, Alan DSouza, Careerjumpship, Jobgether]
+# 2026-12-06 (master brief P5): the CSV Tejmul mails from his own n8n — exactly
+# Name,Company,Role,Email,Email Status,Subject,Message. jobhunter/csvout.py, `run.py csv`.
+# 2026-12-06 (master brief P6): Today's 10 — jobhunter/today10.py, launchd com.zonuly.today10 at 07:30 IST.
+today10:
+  count: 10
+  days: 7                 # posted within; widened to widen_days when fewer than count qualify
+  widen_days: 14
+  roll_off_days: 3        # a suggestion untouched this long closes, and its role is never offered again
+  new_today_boost: 10     # apply_score points for a role new in the last 24 h
+  recheck_pool: 40        # re-read the boards of the best N candidates before choosing
+  link_check: true        # GET each apply URL; a 4xx/5xx drops the role
+  people_per_tick: 2      # Applied companies given the free people search in each tick
+csv:
+  per_company_cap: 3           # his earlier sheets used up to 5
+  rows_per_csv: 500
+  include_found: false         # checkpoint B: found (not yet proved) addresses go in only after his OK
+  cold_company_cooldown_days: 7
+  new_role_days: 7             # roles posted this recently sort first
+  validate_mx: true            # email-validator syntax + MX before a row is written
+  recheck_boards: true         # re-poll the included companies' boards at export time
+  subjects:                    # weights; one company's contacts rotate through them
+    role_at: 55                # "{Role} at {Company}"
+    question_role: 25          # "Question about the {Role} role"
+    first_name: 20             # "{FirstName}, quick question"
+  subject_max_chars: 70
+  templates:
+    cold: |-
+      Hi {FirstName},
+
+      I'm Tejmul, a final-year undergrad in CS & AI at Newton School of Technology.
+
+      I've done 4 internships as a software engineer at YC companies and startups, and most recently I was an AI Lead, working with 10+ YC clients. Over the past 3 years I've also freelanced on 50+ projects and generated $5k MRR, while building communities and contributing to open source.
+
+      I recently came across {Company}, really liked what you're building, and saw the opening for {Role}. Could you please refer me for it? Here's my resume <{resume_link}>. No problem at all if you can't.
+
+      Thanks for your time,
+      Tejmul Movin
+      LinkedIn <{linkedin_link}>
+    applied_ask: |-
+      I recently came across {Company}, really liked what you're building, and I've just applied for the {Role} role ({job_url}). Could you please refer me for it? Here's my resume <{resume_link}>. No problem at all if you can't.
+# 2026-12-06 (master brief P1): the freshness poll (jobhunter/poller.py) — when a role counts as closed
+# and how often each tier of board is read.
+freshness:
+  misses_to_close: 2               # complete snapshots in a row without the role
+  rediscoveries_before_close: 2    # a moved board's roles close after this many rediscoveries find nothing
+  hot_hours: 3
+  warm_hours: 24
+  cold_hours: 168
+  hot_role_days: 30                # a fresher engineering role seen this recently → hot
+  hot_funding_days: 90             # a raise this recent → hot
+  cold_after_days: 60              # no engineering role for this long → cold
+  details_per_board: 25            # detail reads for new postings per board per poll (Greenhouse)
+  concurrency: 12                  # boards read at once (the per-host limit still applies)
+  dead_after_failures: 3           # a board that never answered, after this many tries
+  max_role_age_days: 60            # CSV + Today's 10 never offer a role posted longer ago
+  new_today_hours: 24
 schedule:
   timezone: Asia/Kolkata
   always_loaded: [com.zonuly.awake]     # caffeinate -i -s, keeps the Mac awake on mains power
@@ -1126,13 +1215,16 @@ schedule:
     audit:          {label: com.zonuly.audit, command: [audit, run], minutes: [55], budget_seconds: 300, lock: none, log: audit-run, enabled: true}
     backup:         {label: com.zonuly.backup, command: [backup], at: "00:30", budget_seconds: 1200, lock: data/backup.lock, enabled: true}
     feeds.fast:     {label: com.zonuly.feeds.fast, command: [schedule, run, feeds.fast], every_hours: 2, minute: 15, budget_seconds: 600, lock: data/feeds.lock, enabled: false}     # P3
-    poll.hot:       {label: com.zonuly.poll.hot, command: [schedule, run, poll.hot], every_hours: 3, minute: 45, budget_seconds: 2400, lock: data/poll.lock, enabled: false}     # P1/P2
-    poll.warm:      {label: com.zonuly.poll.warm, command: [schedule, run, poll.warm], at: "01:00", budget_seconds: 5400, lock: data/poll.lock, enabled: false}
-    poll.cold:      {label: com.zonuly.poll.cold, command: [schedule, run, poll.cold], at: "03:00", weekday: 0, budget_seconds: 7200, lock: data/poll.lock, enabled: false}
+    # P1 (2026-12-06): the three poll jobs share one lock, so their windows must not overlap (schedule check
+    # flags it): hot runs at 02:45, 05:45 … 23:45 (start_hour 2), warm 01:00–02:30, cold Sunday 03:30 (the
+    # brief's 03:00 would land inside the 02:45 hot run and be skipped).
+    poll.hot:       {label: com.zonuly.poll.hot, command: [schedule, run, poll.hot], every_hours: 3, start_hour: 2, minute: 45, budget_seconds: 2400, lock: data/poll.lock, enabled: true}
+    poll.warm:      {label: com.zonuly.poll.warm, command: [schedule, run, poll.warm], at: "01:00", budget_seconds: 5400, lock: data/poll.lock, enabled: true}     # feeds' full read + warm boards (tick.nightly_refresh)
+    poll.cold:      {label: com.zonuly.poll.cold, command: [schedule, run, poll.cold], at: "03:30", weekday: 0, budget_seconds: 7200, lock: data/poll.lock, enabled: true}
     funding.rss:    {label: com.zonuly.funding.rss, command: [schedule, run, funding.rss], minutes: [25], budget_seconds: 300, lock: data/funding.lock, enabled: false}     # P3
     funding.formd:  {label: com.zonuly.funding.formd, command: [schedule, run, funding.formd], at: "06:00", budget_seconds: 900, lock: data/funding.lock, enabled: false}
     index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:00", weekday: 6, budget_seconds: 10800, lock: data/index.lock, enabled: false}   # P2
-    today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: false}   # P6
+    today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: true}    # P6
 # 2026-12-06 (WP2): dead-man's-switch pings (jobhunter/heartbeat.py, Healthchecks). Off until a check
 # URL is set — preferably in .env as ZONULY_HC_TICK_FREE etc., or here under urls (tick.free: https://hc-ping.com/…).
 healthchecks:
@@ -1183,6 +1275,7 @@ tick:
   scrapers_frozen: false       # 2026-10-23: company scraping runs again; referrals go to Apify (actors.apify)
   free_referral_job: false     # the free people-search job stays off — referrals are Apify's job
   recompute_minutes: 60        # 2026-10-29: priority / selection / decide / pay floor at most this often (~2.5 min a run)
+  full_scrape: false           # 2026-12-06 (P0.6): the daily board refresh is schedule job poll.warm, not the tick
   free_interval_seconds: 600   # 2026-10-07: round the clock — a tick holds a lock, so a start that finds one running just exits
   socket_timeout_seconds: 120  # 2026-10-16: default timeout for any socket opened without one (tick + referrals)
   paid_hour: 6
@@ -1247,6 +1340,7 @@ api:
   - http://localhost:3002
   - http://127.0.0.1:3000
 research:
+  paid_backends: false        # 2026-12-06 (master brief checkpoint A): keyed Exa API + scrape.do never called; true only with Tejmul's OK
   # Logged-in X search uses the cookies in .env. Off: no scraper may run through a real
   # account (a ban costs the user the very network they are building). Turn on only with
   # a throwaway account's cookies. Without it, X posts come from keyless web search.
@@ -1305,6 +1399,7 @@ resume_path: profile/resume.pdf
 # one run every `every_hours`, ≥ gap_seconds between two requests to one host, and a
 # LinkedIn 429 / 999 / login wall stops the source for backoff_hours.
 india_jobs:
+  linkedin: false              # 2026-12-06 (master brief P0.4): LinkedIn's terms forbid scraping — every LinkedIn read here is off
   every_hours: 2               # 2026-10-14: India focus (was 6); LinkedIn reads stay paced and stop on any block
   searches_per_run: 4          # LinkedIn search pages (keyword × city, rotated by a cursor)
   page_reads_per_run: 10       # LinkedIn job pages read for description + stated pay

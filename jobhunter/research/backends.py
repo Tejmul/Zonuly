@@ -89,6 +89,15 @@ BACKEND_EXE: dict[str, str | None] = {
 #: backends that only work once a secret is present
 BACKEND_SECRET: dict[str, str] = {"exa-api": "EXA_API_KEY", "scrapedo": "Scrape_dog"}
 
+#: 2026-12-06 (master brief, checkpoint A): backends that spend money. The budget is $0: they are never a
+#: candidate, and their call sites refuse, unless config research.paid_backends is true — which only
+#: Tejmul's OK sets. A key in .env is not permission.
+PAID_BACKENDS = frozenset({"exa-api", "scrapedo"})
+
+
+def paid_allowed() -> bool:
+    return bool((CONFIG.get("research") or {}).get("paid_backends", False))
+
 
 # ------------------------------------------------------------------ secrets
 
@@ -271,6 +280,8 @@ def plausible(backend: str) -> bool:
     once it has actually returned content, which is what callers of `candidates()`
     find out by trying them in order.
     """
+    if backend in PAID_BACKENDS and not paid_allowed():
+        return False   # checkpoint A: no paid call without his OK
     exe = BACKEND_EXE.get(backend)
     if exe and not resolve(exe):
         return False

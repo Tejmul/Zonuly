@@ -201,3 +201,61 @@ def test_paid_steps_and_reacher_are_off_in_the_tick():
 
     assert tick.PAID_STEPS is False and tick.PROVE_ADDRESSES is False
     assert tick.BUDGET_S <= 0.8 * schedule.interval_seconds("tick.free")
+
+
+# ------------------------------------------------------------------ scheduled jobs and their locks
+
+def test_the_full_board_refresh_is_not_in_the_free_tick():
+    """2026-12-06 (P0.6): the first hand run of tick.free ran its daily refresh for over 10 min on a 5-min budget."""
+    from jobhunter import tick
+
+    assert tick.FULL_SCRAPE_IN_TICK is False
+    assert schedule.RUNNERS["poll.warm"] == "jobhunter.tick:nightly_refresh" and schedule.JOBS["poll.warm"]["enabled"]
+
+
+def test_a_job_whose_lock_is_held_is_skipped(tmp_path, monkeypatch):
+    import fcntl
+
+    import types
+
+    calls = []
+    fake = types.ModuleType("_p0_fake_runner")
+    fake.go = lambda: calls.append(1) or {"new": 1}
+    monkeypatch.setitem(__import__("sys").modules, "_p0_fake_runner", fake)
+    monkeypatch.setattr(schedule, "ROOT", tmp_path)
+    monkeypatch.setattr(schedule, "JOBS", {"x": {"lock": "data/x.lock"}})
+    monkeypatch.setattr(schedule, "RUNNERS", {"x": "_p0_fake_runner:go"})
+    (tmp_path / "data").mkdir()
+    with open(tmp_path / "data" / "x.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert "skipped" in schedule.run_job("x") and calls == []
+    assert schedule.run_job("x") == {"new": 1} and calls == [1]
+
+
+def test_two_jobs_on_one_lock_must_not_overlap(monkeypatch):
+    """P1: poll.cold at the brief's Sunday 03:00 lands inside the 02:45 poll.hot run (same lock)."""
+    import copy
+
+    jobs = copy.deepcopy(schedule.JOBS)
+    jobs["poll.cold"]["at"] = "03:00"
+    monkeypatch.setattr(schedule, "JOBS", jobs)
+    assert any("overlap" in p["problem"] for p in schedule._lock_overlaps())
+
+
+def test_no_paid_backend_is_reachable_without_his_ok(monkeypatch):
+    """Checkpoint A: a key in .env is not permission. Exa API, scrape.do, Hunter and Apify all refuse."""
+    from jobhunter.actors import apify_source
+    from jobhunter.contacts import hunter
+    from jobhunter.research import backends, web
+
+    monkeypatch.setattr(backends, "has_secret", lambda name: True)
+    assert backends.paid_allowed() is False
+    assert not {"exa-api", "scrapedo"} & set(backends.candidates("web_search") + backends.candidates("page_read"))
+    monkeypatch.setattr(web.httpx, "get", lambda *a, **k: pytest.fail("no paid request"))
+    monkeypatch.setattr(web.httpx, "post", lambda *a, **k: pytest.fail("no paid request"))
+    assert web._exa_api_search("q", 5, 10) == []
+    assert web._read_scrapedo("https://x", 10) == (None, None)
+    assert web.fetch_html_scrapedo("https://x") is None
+    monkeypatch.setattr(hunter, "API_KEY", "k")
+    assert hunter.available() is False
+    assert "paid calls are off" in apify_source.run_actor("a", {}, per_item=0.01, start_fee=0, max_items=1)["error"]

@@ -740,7 +740,7 @@ def _queue(session, *, need_jobs: bool = False, list_key: str | None = None) -> 
 
 # ZONULY ▸ enrichment ▸ enrichment · company facts and websites ▸ enrich.facts_pending(): Companies with no [facts] read yet — with or without roles — list rows first,
 def facts_pending(limit: int = 40, *, keyless: bool = False, roles_only: bool = False,
-                  list_key: str | None = None) -> list[dict]:
+                  list_key: str | None = None, budget_s: float | None = None) -> list[dict]:
     """Companies with no [facts] read yet — with or without roles — list rows first,
     skipping any in backoff. Inside the Exa cap unless `keyless`. With `list_key`, a list
     row whose facts were read but still lacks valuation or team size is read again."""
@@ -758,7 +758,12 @@ def facts_pending(limit: int = 40, *, keyless: bool = False, roles_only: bool = 
         ids = [c.id for c in pending[:limit]]
         listed = {c.id for c in pending[:limit] if c.list_key}
     out = []
+    import time as _time
+
+    t0 = _time.monotonic()
     for cid in ids:
+        if budget_s and _time.monotonic() - t0 > budget_s:
+            break                          # 2026-12-06: the tick's step budget
         r = {}
         with get_session() as session:
             c = session.get(Company, cid)
@@ -987,7 +992,7 @@ def _reopen(notes: str | None) -> str | None:
 
 
 # ZONULY ▸ enrichment · retry · backoff ▸ enrichment · company facts and websites ▸ enrich.find_websites(): find_website over the name-only companies, best priority first, skipping backoff.
-def find_websites(limit: int = 30, *, keyless: bool = True) -> dict:
+def find_websites(limit: int = 30, *, keyless: bool = True, budget_s: float | None = None) -> dict:
     """find_website over the name-only companies, best priority first, skipping backoff.
     `keyless` (the hourly free tick) uses only the hosted Exa MCP, domain guesses and
     direct fetches; while the MCP cools down after repeated failures it uses guesses
@@ -998,7 +1003,13 @@ def find_websites(limit: int = 30, *, keyless: bool = True) -> dict:
                    if not c.website and not c.domain and not c.list_key and backoff.due(c, "website")]
         ids = [c.id for c in pending[:limit]]
     out = {"tried": 0, "found": 0, "missed": 0, "errors": 0, "search_off": False, "samples": []}
+    import time as _time
+
+    t0 = _time.monotonic()
     for cid in ids:
+        if budget_s and _time.monotonic() - t0 > budget_s:
+            out["out_of_time"] = True     # 2026-12-06: a slow search backend must not hold the tick
+            break
         out["tried"] += 1
         # search pauses only while every keyless backend is cooling down, then resumes —
         # an outage costs a few minutes of domain-guess-only, not the rest of the run

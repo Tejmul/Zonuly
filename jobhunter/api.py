@@ -378,6 +378,9 @@ def _job_dict(job: Job, *, full: bool = False) -> dict:
         "source": job.source,
         "posted_at": job.posted_at.isoformat() if job.posted_at else None,
         "scraped_at": job.scraped_at.isoformat() if job.scraped_at else None,
+        "last_seen_at": job.last_seen_at.isoformat() if getattr(job, "last_seen_at", None) else None,
+        "closed_at": job.closed_at.isoformat() if getattr(job, "closed_at", None) else None,
+        "close_reason": getattr(job, "close_reason", None),
         "salary_min_lpa": job.salary_min_lpa,
         "salary_max_lpa": job.salary_max_lpa,
         "salary_raw": job.salary_raw,
@@ -795,6 +798,15 @@ def overview() -> dict:
 # ---------------------------------------------------------------- jobs
 
 # ZONULY ▸ api route GET /api/jobs · filtering · pay · salary · scoring · remote from india ▸ api · fastapi controllers ▸ api.list_jobs(): GET /api/jobs — list jobs with filters (text, status, source, score, pay, remote…
+def _fresh_first(now=None):
+    """P1 (2026-12-06): 'new today' roles sort to the top of every list — open, posted (else first seen)
+    in the last 24 h. An ORDER BY term: 0 for new today, 1 for the rest."""
+    from sqlalchemy import case
+
+    since = (now or utcnow()) - timedelta(hours=int((CONFIG.get("freshness") or {}).get("new_today_hours", 24)))
+    return case((func.coalesce(Job.posted_at, Job.first_seen_at) >= since, 0), else_=1)
+
+
 @app.get("/api/jobs")
 def list_jobs(
     q: str | None = None,
@@ -804,13 +816,17 @@ def list_jobs(
     min_lpa: float | None = None,
     remote: bool | None = None,
     sort: Literal["score", "salary", "recent", "similarity"] = "score",
+    include_closed: bool = False,
     limit: int = Query(50, le=500),
     offset: int = 0,
 ) -> dict:
     """GET /api/jobs — list jobs with filters (text, status, source, score, pay, remote),
-    sorted and paginated; returns total and items."""
+    sorted and paginated; returns total and items. Closed roles (the freshness poll) are left out
+    unless include_closed; new-today roles come first."""
     with get_session() as session:
         stmt = select(Job)
+        if not include_closed:
+            stmt = stmt.where(col(Job.closed_at).is_(None))
         if status:
             stmt = stmt.where(Job.status == status)
         if source:
@@ -833,7 +849,7 @@ def list_jobs(
             "recent": col(Job.scraped_at).desc(),
             "similarity": col(Job.embed_sim).desc(),
         }[sort]
-        rows = session.exec(stmt.order_by(order).offset(offset).limit(limit)).all()
+        rows = session.exec(stmt.order_by(_fresh_first(), order).offset(offset).limit(limit)).all()
         return {"total": total, "items": [_job_dict(j) for j in rows]}
 
 
@@ -932,6 +948,37 @@ def decide_company(company_id: int) -> dict:
     if d is None:
         raise HTTPException(404, "not decided — not a Bengaluru / Hyderabad company, or the brain has not run")
     return d
+
+
+@app.get("/api/apply")
+def apply_list(day: str | None = None, status: str | None = None, limit: int = Query(50, le=500)) -> dict:
+    """Today's 10 (P6): the live suggestions (or one day's list, or a status filter) as Apply-page cards,
+    and the count per status."""
+    from jobhunter import today10
+
+    statuses = tuple(x for x in (status or "").split(",") if x) or None
+    with get_session() as s:
+        return {"today": today10.ist_day(), "cards": today10.listing(s, day=day, statuses=statuses, limit=limit),
+                "counts": today10.counts(s)}
+
+
+class ApplyMark(BaseModel):
+    status: Literal["applied", "skipped", "not_eligible"]
+    note: str | None = None
+
+
+@app.post("/api/apply/{app_id}")
+def apply_mark(app_id: int, body: ApplyMark) -> dict:
+    """The Apply page's buttons: Applied (queues the free people search) / Skip / Not eligible.
+    Never on the public instance."""
+    from jobhunter import today10
+
+    if access.PUBLIC:
+        raise HTTPException(403, "Not available on the public instance.")
+    out = today10.mark(app_id, body.status, by="tejmul", note=body.note)
+    if out.get("error"):
+        raise HTTPException(404, out["error"])
+    return out
 
 
 # ZONULY ▸ api route POST /api/decide/run · decision ▸ api · fastapi controllers ▸ api.decide_run(): POST /api/decide/run — decide every Bengaluru/Hyderabad company (offer odds) as a background task.
@@ -1087,15 +1134,19 @@ def list_roles(
     market: Literal["india", "remote", "abroad", "all"] = "all",
     band: str | None = None,
     q: str | None = None,
+    include_closed: bool = False,
     limit: int = Query(50, le=500),
     offset: int = 0,
 ) -> dict:
     """Roles by the odds of getting selected (confidence.py): score, band, the top three
-    reasons and the main blocker. `band` is one or more of high,medium,low,long_shot."""
+    reasons and the main blocker. `band` is one or more of high,medium,low,long_shot.
+    Closed roles are left out unless include_closed; new-today roles come first (P1)."""
     from jobhunter import confidence
 
     with get_session() as session:
         stmt = select(Job).where(col(Job.selection_score).is_not(None))
+        if not include_closed:
+            stmt = stmt.where(col(Job.closed_at).is_(None))
         if market != "all":
             stmt = stmt.where(Job.selection_market == market)
         if band:
@@ -1107,7 +1158,7 @@ def list_roles(
         order = {"selection": (col(Job.selection_score).desc(), col(Job.id)),
                  "recent": (col(Job.scraped_at).desc(),),
                  "match": (col(Job.match_score).desc(), col(Job.selection_score).desc())}[sort]
-        rows = session.exec(stmt.order_by(*order).offset(offset).limit(limit)).all()
+        rows = session.exec(stmt.order_by(_fresh_first(), *order).offset(offset).limit(limit)).all()
         cids = {j.company_id for j in rows if j.company_id}
         comps = {c.id: c for c in session.exec(select(Company).where(col(Company.id).in_(cids))).all()} if cids else {}
         counts: dict[str, dict[str, int]] = {}
@@ -1909,6 +1960,7 @@ def today_page() -> dict:
     """The Today page in one call: what is broken (worst first, with what to do), new high-pay
     companies in the last 24 h, the apply list, whether today's CSV is written, the headline counts."""
     from jobhunter import health, metrics
+    from jobhunter import today10 as _today10
 
     now = utcnow()
     day_ago = now - timedelta(hours=24)
@@ -1923,6 +1975,14 @@ def today_page() -> dict:
             "broken": verdict["broken"],
             "source_counts": verdict["counts"],
             "new_companies_24h": metrics.new_companies_since(session, day_ago),
+            # P1: freshness — open roles, the ones closed by the board poll, and "new today"
+            "roles": {"open": metrics.roles_open(session), "closed": metrics.roles_closed(session),
+                      "new_today": metrics.roles_new_today(session, now)},
+            # P6: Today's 10 — this morning's list and the count per status
+            "today10": {"cards": _today10.listing(session, day=_today10.ist_day(), limit=10),
+                        "counts": _today10.counts(session)},
+            # P5: bounces from his n8n result sheets, verified vs found
+            "bounce_rate": metrics.bounce_rate_by_status(session),
             "new_high_pay_companies": metrics.new_high_pay_companies(session, day_ago),
             "apply_list": next((c for c in verdict["pipeline"] if c["key"] == "apply_list"), None),
             "csv_today": _run_row(exp) if exp else None,

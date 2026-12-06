@@ -89,6 +89,10 @@ PAID_HOUR = int(_T.get("paid_hour", 6))
 PAID_MINUTE = int(_T.get("paid_minute", 15))
 # per-tick limits: small enough that a tick finishes well inside its interval
 L = {
+    # 2026-12-06 (P0.6 hand run 2): the boards step probed every pending company (no cap) and held the tick
+    # 5+ minutes past its budget; the P1 poller reads known boards, so the tick only probes a slice
+    "probe": int(_T.get("probe_per_tick", 60)),
+    "roles_boards": int(_T.get("roles_boards_per_tick", 30)),
     "verify": int(_T.get("verify_per_tick", 60)),
     "hunter": int(_T.get("hunter_per_tick", 2)),       # 2026-10-19: Hunter lookups per tick (25/month free)
     "apify": int(_T.get("apify_per_tick", 1)),         # 2026-10-19: People tabs bought per tick (cap: actors.apify.daily_usd)
@@ -166,6 +170,10 @@ HYGIENE_HOURLY = bool(_T.get("company_hygiene", False))
 PROVE_ADDRESSES = bool(_T.get("prove_addresses", True))
 # 2026-12-06 (master brief P0.4): budget $0 — Hunter, Apify and the paid hourly slice are skipped
 PAID_STEPS = bool(_T.get("paid_steps", True))
+#: 2026-12-06 (P0.6): the daily refresh of every board ran inside the free tick with no limit (an hour+ on the
+#: first run after the pause, against a 20-min budget). It is the scheduled job `poll.warm` now (01:00 IST,
+#: 90 min, schedule.RUNNERS); the tick does it only when this is switched back on.
+FULL_SCRAPE_IN_TICK = bool(_T.get("full_scrape", True))
 _PAID_OFF = "tick.paid_steps is off (budget $0, master brief P0.4)"
 
 
@@ -244,7 +252,8 @@ STEP_KIND = {
     **dict.fromkeys(("funding_rss", "india_discovery", "discover", "probe_new", "exa_discovery", "probe",
                      "yc"), "discover"),
     **dict.fromkeys(("priority", "priority_after", "grade", "pay", "pay_floor", "selection", "decide",
-                     "complete"), "score"),
+                     "complete", "company_score"), "score"),
+    "applied_people": "scrape",
 }
 
 
@@ -296,6 +305,34 @@ def full_scrape_if_due() -> dict:
         set_setting(session, FULL_SCRAPE_KEY, today)
         session.commit()
     out["day"] = today
+    return out
+
+
+def board_refresh() -> dict:
+    """`poll.warm` (schedule job, P0.6): the full refresh of every known board, outside the free tick.
+    Stamps the same day key, so a tick with full_scrape switched back on does not repeat it."""
+    from jobhunter import pipeline
+    from jobhunter.db import checkpoint, get_session, init_db, set_setting
+
+    init_db()
+    out = pipeline.scrape().as_dict()
+    with get_session() as session:
+        set_setting(session, FULL_SCRAPE_KEY, datetime.now().strftime("%Y-%m-%d"))
+        session.commit()
+    out["checkpoint"] = checkpoint()            # P0.3: after each big poll run
+    return out
+
+
+def nightly_refresh() -> dict:
+    """`poll.warm` (01:00 IST): the full read of every feed and listed board (board_refresh), then the
+    warm-tier ATS boards (poller) with what is left of the job's budget. P3 moves the feeds to feeds.fast."""
+    from jobhunter import poller, schedule
+
+    t0 = time.time()
+    budget = int((schedule.JOBS.get("poll.warm") or {}).get("budget_seconds", 5400))
+    out = {"feeds": board_refresh()}
+    left = int(budget - (time.time() - t0) - 60)
+    out["boards"] = poller.poll(["warm", "hot"], budget_s=left) if left > 120 else {"skipped": "no time left"}
     return out
 
 
@@ -449,11 +486,16 @@ def _company_steps() -> list[tuple[str, object]]:
 
     steps: list[tuple[str, object]] = [
         ("funding_rss", harvest.admit_funding_rss),
-        ("websites", lambda: enrich.find_websites(limit=L["websites"], keyless=True)),
+        # 2026-12-06 (P0.6): a time budget, like revalidate / verify — 120 website look-ups through a slow
+        # search backend held the first hand-run tick for 25+ minutes
+        ("websites", lambda: enrich.find_websites(limit=L["websites"], keyless=True,
+                                                  budget_s=max(120, int(BUDGET_S * SHARE_COMPANIES) // 3))),
     ]
     if L["facts_keyless"]:
-        steps.append(("facts_keyless", lambda: _count(enrich.facts_pending(limit=L["facts_keyless"], keyless=True))))
-    steps.append(("boards", lambda: {"probe": harvest.probe_ats(), "roles": harvest.scrape_roles()}))
+        steps.append(("facts_keyless", lambda: _count(enrich.facts_pending(
+            limit=L["facts_keyless"], keyless=True, budget_s=max(120, int(BUDGET_S * SHARE_COMPANIES) // 3)))))
+    steps.append(("boards", lambda: {"probe": harvest.probe_ats(limit=L["probe"]),
+                                     "roles": harvest.scrape_roles(limit=L["roles_boards"])}))
     if L["careers"]:
         # ZONULY ▸ scraping · enrichment · scheduler · tick ▸ orchestration · scheduler ▸ tick._company_steps._careers(): Tick step: scrape company careers pages for roles (summary without per-line output).
         def _careers():
@@ -470,8 +512,8 @@ def _company_steps() -> list[tuple[str, object]]:
     from jobhunter.db import FOCUS_CITIES
 
     if not FOCUS_CITIES:   # 2026-10-31: the YC directory is mostly US companies — not while BLR/HYD is the focus
-        steps.append(("yc", lambda: {"yc": _as(harvest.admit_yc()), "probe": harvest.probe_ats(),
-                                     "roles": harvest.scrape_roles()}))
+        steps.append(("yc", lambda: {"yc": _as(harvest.admit_yc()), "probe": harvest.probe_ats(limit=L["probe"]),
+                                     "roles": harvest.scrape_roles(limit=L["roles_boards"])}))
     if L["india"]:
         # ZONULY ▸ data ingestion · scheduler · tick ▸ orchestration · scheduler ▸ tick._company_steps._india(): Tick step: discover new India companies (summary without the new ids).
         def _india():
@@ -568,6 +610,14 @@ def _addresses_step(touched: list[int], limit: int = 400) -> dict:
     return {k: v for k, v in out.items() if k not in ("samples", "skipped")}
 
 
+def _applied_people() -> dict:
+    """P6: the free people search for companies he marked Applied (today10.people_step)."""
+    from jobhunter import today10
+
+    n = int((CONFIG.get("today10") or {}).get("people_per_tick", 2))
+    return today10.people_step(n, budget_s=max(60, int(BUDGET_S * SHARE_LEADS) // 3))
+
+
 # ZONULY ▸ replies · follow-up · scheduler · tick ▸ orchestration · scheduler ▸ tick.run_free(): Keyless work, LEADS FIRST (2026-10-14): replies and follow-ups, the guard, then the
 def run_free(budget_s: int | None = None) -> dict:
     """Keyless work, LEADS FIRST (2026-10-14): replies and follow-ups, the guard, then the
@@ -586,17 +636,23 @@ def run_free(budget_s: int | None = None) -> dict:
     # replies first: cheap, and a "yes" should never wait behind a scrape
     _step(s, "poll_replies", poll_replies)
     # the daily refresh of every board: the one thing that must happen today
-    _step(s, "full_scrape", full_scrape_if_due)
+    if FULL_SCRAPE_IN_TICK:
+        _step(s, "full_scrape", full_scrape_if_due)
     _step(s, "hygiene", hygiene_step)
     # the guard: stale hiring verdicts downgraded, completeness recomputed
     _step(s, "guard", _guard)
     _step(s, "scrape_first", _mark_empty)
+    # P6 (2026-12-06): a company he applied to gets the free people search before anything else
+    _step(s, "applied_people", _applied_people)
     # the whole-table recomputes (priority, selection, the decision brain, the pay floor) take
     # ~2.5 min and change little between ticks: at most every RECOMPUTE_MINUTES (2026-10-29)
     recompute = _recompute_due()
     s["recompute"] = recompute
     if recompute:
         _step(s, "priority", targeting.refresh_priority)
+        # P7 (2026-12-06): the pay-first company_score + every open role's apply_score, pay, remote policy
+        from jobhunter import company_score
+        _step(s, "company_score", company_score.refresh)
 
     # ---- LEADS: the best bets, then the ★ list, then companies complete except for a referrer
     # with an address, then the rest by priority (referrals.people_queue) — GitHub inside its

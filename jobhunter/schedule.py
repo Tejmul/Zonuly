@@ -43,7 +43,8 @@ PYTHON = str(ROOT / ".venv" / "bin" / "python")
 LOGS = ROOT / "logs"
 
 #: job name -> the scrape_run source that records it
-RUN_SOURCE = {"tick.free": "tick:free", "tick.paid": "tick:paid", "audit": "audit", "backup": "backup"}
+RUN_SOURCE = {"tick.free": "tick:free", "tick.paid": "tick:paid", "audit": "audit", "backup": "backup",
+              "poll.warm": "poll.warm", "poll.hot": "poll.hot", "poll.cold": "poll.cold"}
 
 
 def interval_seconds(name: str, spec: dict | None = None) -> int | None:
@@ -85,7 +86,7 @@ def calendar(spec: dict, shift_min: int = 0) -> list[dict]:
         return [at(None, int(m)) for m in spec["minutes"]]
     if spec.get("every_hours"):
         step = int(spec["every_hours"])
-        return [at(h, int(spec.get("minute", 0))) for h in range(0, 24, step)]
+        return [at(h, int(spec.get("minute", 0))) for h in range(int(spec.get("start_hour", 0)) % step, 24, step)]
     if spec.get("at"):
         h, m = (int(x) for x in str(spec["at"]).split(":"))
         return [at(h, m, spec.get("weekday"))]
@@ -173,6 +174,7 @@ def check(*, loaded: dict | None = None) -> list[dict]:
                                  f"({m // 60:02d}:{m % 60:02d} IST)", "fix": "stagger the start minute"})
                 break
             seen[m] = name
+    problems += _lock_overlaps()
     if (CONFIG.get("api") or {}).get("scheduler", True):
         problems.append({"job": "api.scheduler", "problem": "the API's in-process scheduler is on beside launchd",
                          "fix": "api.scheduler: false — launchd is the only scheduler"})
@@ -184,6 +186,38 @@ def check(*, loaded: dict | None = None) -> list[dict]:
             problems.append({"job": label, "problem": "loaded but not an enabled job in the schedule",
                              "fix": f"launchctl unload ~/Library/LaunchAgents/{label}.plist"})
     return problems
+
+
+def _windows(spec: dict) -> list[tuple[int, int]]:
+    """(start, end) minutes of the week (IST) a job may hold its lock: each start + its budget."""
+    budget_min = int(spec.get("budget_seconds", 0)) // 60
+    out = []
+    for c in calendar(spec):
+        days = [c["Weekday"]] if "Weekday" in c else range(7)
+        hours = [c["Hour"]] if "Hour" in c else range(24)
+        for d in days:
+            for h in hours:
+                start = d * 1440 + h * 60 + c["Minute"]
+                out.append((start, start + budget_min))
+    return out
+
+
+def _lock_overlaps() -> list[dict]:
+    """Two enabled jobs on one lock whose windows overlap: the later firing would find it held and skip."""
+    probs = []
+    jobs = [(n, s) for n, s in JOBS.items() if s.get("enabled") and s.get("lock") not in (None, "none")]
+    for i, (a, sa) in enumerate(jobs):
+        for b, sb in jobs[i + 1:]:
+            if sa["lock"] != sb["lock"]:
+                continue
+            wa, wb = _windows(sa), _windows(sb)
+            hit = next(((x, y) for x in wa for y in wb if x[0] < y[1] and y[0] < x[1]), None)
+            if hit:
+                m = hit[1][0] % 1440
+                probs.append({"job": b, "problem": f"shares lock {sa['lock']} with {a} and their runs overlap "
+                              f"(e.g. {m // 60:02d}:{m % 60:02d} IST) — one would be skipped",
+                              "fix": "move one start time, or shorten a budget"})
+    return probs
 
 
 def _plist(name: str, spec: dict, shift_min: int) -> dict:
@@ -238,18 +272,54 @@ def install(names: list[str], *, dry_run: bool = False) -> dict:
 
 #: job -> "module:function" that runs it (a later phase adds its job here when it is built). The tick,
 #: the audit and the backup have commands of their own.
-RUNNERS: dict[str, str] = {}
+RUNNERS: dict[str, str] = {
+    "poll.hot": "jobhunter.poller:poll_hot",          # P1
+    "poll.warm": "jobhunter.tick:nightly_refresh",    # P1: the feeds' full read, then the warm-tier boards
+    "poll.cold": "jobhunter.poller:poll_cold",        # P1
+    "today10": "jobhunter.today10:run",               # P6
+}
+
+#: job -> scrape_run kind
+RUN_KIND = {"poll.hot": "scrape", "poll.warm": "scrape", "poll.cold": "scrape", "feeds.fast": "scrape",
+            "funding.rss": "discover", "funding.formd": "discover", "index.discover": "discover",
+            "today10": "export"}
 
 
 def run_job(name: str) -> dict:
-    """Run one scheduled job by name (what `run.py schedule run <job>` and any non-launchd scheduler call)."""
+    """Run one scheduled job by name (what `run.py schedule run <job>` and any non-launchd scheduler call).
+
+    Takes the job's lock (schedule.jobs.<name>.lock); a firing that finds it held writes a `skipped`
+    scrape_run row and exits — skipped never turns health red (P0.3)."""
+    import fcntl
     import importlib
+
+    from jobhunter import runs
 
     target = RUNNERS.get(name)
     if not target:
         return {"error": f"no runner for {name!r} yet — its phase has not been built"}
+    spec = JOBS.get(name) or {}
+    lock = spec.get("lock")
+    lock_path = ROOT / lock if lock and lock != "none" else None
     mod, fn = target.split(":")
-    return getattr(importlib.import_module(mod), fn)()
+    with runs.track_run(name, kind=RUN_KIND.get(name, "scrape")) as rec:
+        fh = None
+        if lock_path:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(lock_path, "a")
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fh.close()
+                rec.skip(f"lock {lock} held")
+                return {"skipped": f"lock {lock} held"}
+        try:
+            out = getattr(importlib.import_module(mod), fn)()
+            rec.absorb(out)
+            return out
+        finally:
+            if fh:
+                fh.close()
 
 
 __all__ = ["JOBS", "RUNNERS", "run_job", "calendar", "check", "install", "interval_seconds", "loaded_agents", "plan"]
