@@ -259,6 +259,16 @@ def keyless_tripped() -> bool:
     return _keyless["queries"] >= KEYLESS_TRIP and _keyless["people"] == 0
 
 
+def count_keyless(res: dict) -> None:
+    """Count one keyless LinkedIn search toward the trip — only when the engine ANSWERED (2026-12-07,
+    P10.1): a failed search (an engine resting, a 5xx) is not "found nobody", and counting it had
+    switched LinkedIn off for whole ticks."""
+    if res.get("error"):
+        return
+    _keyless["queries"] += 1
+    _keyless["people"] += res.get("found", 0) or 0
+
+
 #: names that are a directory row, not a company — an Exa people search on them is wasted
 _EXA_SKIP = re.compile(r"\b(capital|ventures?|partners|fund|investments?|holdings|advisors|associates|"
                        r"angels?|accelerator|incubator|foundation|university|college|institute|government)\b|"
@@ -1196,8 +1206,7 @@ def refer_company(cid: int, *, search_ok: bool = True) -> dict:
                 res = linkedin_public.search_role(cid, kind, queries=linkedin_public.REFERRAL_QUERIES,
                                                   city=city if city else None)
                 out["queries"] += 1
-                _keyless["queries"] += 1
-                _keyless["people"] += res.get("found", 0) or 0
+                count_keyless(res)
                 out["channels"].append(f"linkedin:{kind}")
                 if res.get("error"):
                     out["linkedin_error"] = res["error"][:160]

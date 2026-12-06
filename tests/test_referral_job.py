@@ -252,3 +252,16 @@ def test_only_buckets_keeps_the_job_to_bengaluru_and_hyderabad(engine, monkeypat
     ids = _world(engine)
     name = {v: k for k, v in ids.items()}
     assert [name[i] for i in referrals.cycle_queue()] == ["blr_star", "blr_hi", "blr", "hyd_star", "hyd"]
+
+
+def test_a_failed_keyless_search_does_not_count_as_found_nobody(monkeypatch):
+    """2026-12-07 (P10.1): searches that errored had tripped LinkedIn off for whole ticks."""
+    monkeypatch.setattr(referrals, "_keyless", {"queries": 0, "people": 0})
+    for _ in range(referrals.KEYLESS_TRIP + 2):
+        referrals.count_keyless({"error": "yahoo: HTTP 500", "found": 0})
+    assert not referrals.keyless_tripped()
+    for _ in range(referrals.KEYLESS_TRIP):
+        referrals.count_keyless({"found": 0})
+    assert referrals.keyless_tripped()
+    referrals.count_keyless({"found": 2})
+    assert not referrals.keyless_tripped()
