@@ -51,9 +51,10 @@ def test_yahoo_hits_feed_the_linkedin_people_parser():
 
 
 @pytest.fixture()
-def fresh(monkeypatch):
+def fresh(monkeypatch, tmp_path):
     monkeypatch.setitem(web._kl_state, "yahoo", {"fails": 0, "cool_until": 0.0})
     monkeypatch.setattr(web, "_YAHOO_GAP_S", 0)
+    monkeypatch.setattr(web, "_YAHOO_PACE", tmp_path / "yahoo.pace")
     monkeypatch.setattr(web.time, "sleep", lambda s: None)
     monkeypatch.setattr(web.channels, "record", lambda *a, **k: None)
     web._errors.clear()
@@ -65,7 +66,8 @@ def test_one_retry_after_a_500(monkeypatch, fresh):
     assert len(web._yahoo_search('"Airbyte" engineer site:linkedin.com/in', 10, 5)) == 2
 
 
-def test_three_failures_rest_the_engine(monkeypatch, fresh):
+def test_a_500_rests_yahoo_at_once_for_every_process(monkeypatch, fresh, tmp_path):
+    """2026-12-06: Yahoo's 500 is its throttle — the people run kept knocking and stayed blocked."""
     calls = []
 
     def get(*a, **k):
@@ -73,8 +75,34 @@ def test_three_failures_rest_the_engine(monkeypatch, fresh):
         return SimpleNamespace(status_code=500, text="")
 
     monkeypatch.setattr(web.httpx, "get", get)
+    assert web._yahoo_search("q", 10, 5) == [] and len(calls) == 2                    # one retry, then rest
+    assert web._kl_cooling("yahoo")
+    assert web._yahoo_search("q", 10, 5) == [] and len(calls) == 2                    # resting: no request
+    nxt = float((tmp_path / "yahoo.pace").read_text())
+    assert nxt - web.time.time() > web._YAHOO_BLOCK_S - 5                              # other processes wait too
+
+
+def test_a_404_counts_toward_the_three_failure_rest(monkeypatch, fresh):
+    monkeypatch.setattr(web.httpx, "get", lambda *a, **k: SimpleNamespace(status_code=404, text=""))
     for _ in range(3):
         assert web._yahoo_search("q", 10, 5) == []
     assert web._kl_cooling("yahoo")
-    n = len(calls)
-    assert web._yahoo_search("q", 10, 5) == [] and len(calls) == n                    # resting: no request
+
+
+def test_the_pace_file_spaces_processes(monkeypatch, fresh, tmp_path):
+    slept = []
+    monkeypatch.setattr(web, "_YAHOO_GAP_S", 12)
+    monkeypatch.setattr(web.time, "sleep", slept.append)
+    web._yahoo_turn()
+    web._yahoo_turn()                                    # a second caller (any process) must wait its gap
+    assert slept and 11 < slept[0] <= 12.1
+
+
+def test_yahoo_is_kept_for_linkedin_profile_searches(monkeypatch, fresh):
+    asked = []
+    monkeypatch.setattr(web, "_yahoo_search", lambda q, l, t: asked.append(q) or [])
+    monkeypatch.setattr(web, "_jina_ddg_search", lambda q, l, t: [])
+    monkeypatch.setattr(web, "_jina_startpage_search", lambda q, l, t: [])
+    web.search("Acme funding round", only=("yahoo", "jina-ddg"), fresh=True)
+    web.search('"Acme" engineer site:linkedin.com/in', only=("yahoo", "jina-ddg"), fresh=True)
+    assert asked == ['"Acme" engineer site:linkedin.com/in']
