@@ -51,7 +51,7 @@ from sqlalchemy import func, text
 from sqlmodel import select
 
 from jobhunter import admission, backoff
-from jobhunter.db import Company, Contact, Email, Job, get_session, init_db
+from jobhunter.db import AtsBoard, Company, Contact, Email, Job, get_session, init_db
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +149,10 @@ def plan(session) -> Plan:
     jobs = dict(session.exec(select(Job.company_id, func.count()).group_by(Job.company_id)).all())
     people = dict(session.exec(select(Contact.company_id, func.count()).group_by(Contact.company_id)).all())
     emails = dict(session.exec(select(Email.company_id, func.count()).group_by(Email.company_id)).all())
+    # 2026-12-06: a live ATS board is data. The board index admits a company before its first poll has
+    # put a role in the job table; without this the hourly pass hid 4,032 of them as "bare" within hours.
+    boards = set(session.exec(select(AtsBoard.company_id).where(AtsBoard.status == "live",
+                                                                AtsBoard.company_id.is_not(None))).all())
 
     active = [c for c in rows if c.status is None]
     listed = [c for c in active if c.list_key]
@@ -163,7 +167,7 @@ def plan(session) -> Plan:
         src, headline = _source_of(c)
         name, how = admission.clean_name(c.name, headline=headline, source=src)
         if name is None:
-            if jobs.get(c.id) or people.get(c.id) or emails.get(c.id):
+            if jobs.get(c.id) or people.get(c.id) or emails.get(c.id) or c.id in boards:
                 # a junk name with real data behind it is renamed by hand, not hidden
                 final_name[c.id] = c.name
                 continue
@@ -266,7 +270,7 @@ def plan(session) -> Plan:
         if c.id in quarantined or c.id in parent:
             continue
         has_site = site.get(c.id) or c.github_org
-        has_data = jobs.get(c.id) or people.get(c.id) or emails.get(c.id) or any(
+        has_data = jobs.get(c.id) or people.get(c.id) or emails.get(c.id) or c.id in boards or any(
             jobs.get(l, 0) + people.get(l, 0) for l, s in parent.items() if s == c.id)
         if has_site or has_data:
             continue
@@ -461,3 +465,131 @@ def mark_empty(*, dry_run: bool = False) -> dict:
     out = {"flagged": flagged, "cleared": cleared, "scrape_first_now": total, "dry_run": dry_run}
     log.info("mark_empty: %s", out)
     return out
+
+
+# ------------------------------------------------------------------ the board-index release (2026-12-06)
+#
+# The hourly pass hid 4,032 companies with live engineering boards as "bare" before their first poll had
+# put a role in the job table (fixed above: a live board is data). Tejmul, 2026-12-06: release the fixable
+# ones and send them through fill and enrichment; keep agencies, duplicates, hardware / non-software and
+# fake names quarantined. regate_released() then re-checks each released company hourly once its roles
+# are polled or its description is filled, and puts back what turns out not to be a software employer.
+
+RELEASE_KEY = "hygiene:released:2026-12-06"
+RELEASED_REASON = "bare and unrescuable"
+#: an ATS vendor's own name read off a customer's board metadata, not the customer
+ATS_VENDOR_NAMES = {"bamboohr", "greenhouse", "lever", "ashby", "workable", "teamtailor", "personio", "rippling",
+                    "gem", "breezy", "breezy hr", "recruitee", "pinpoint", "jazzhr", "smartrecruiters", "careers",
+                    "jobs", "job board", "careers page"}
+
+
+def _hold_reason(c: Company, active_keys: set[str], seen_keys: set[str]) -> str | None:
+    """Why a quarantined board company stays quarantined (None = release it)."""
+    from jobhunter import india, remote
+
+    name = c.name or ""
+    if name.strip().lower() in ATS_VENDOR_NAMES:
+        return "fake name: an ATS vendor's name, not the company"
+    cleaned, why = admission.clean_name(name)
+    if cleaned is None:
+        return f"fake name: {why}"
+    shop = admission.body_shop(name, c.description)
+    if shop or remote.GIG.search(name) or admission._STAFFING_NAME.search(name):
+        return f"agency: {shop or 'staffing / marketplace'}"
+    key = c.name_key or admission.name_key(name)
+    if key in active_keys or key in seen_keys:
+        return "duplicate of a company already kept"
+    hw = india.hardware_domain(f"{name} {c.description or ''}")
+    if hw:
+        return f"hardware / non-software: {hw}"
+    if admission.famous(name):
+        return "famous"
+    return None
+
+
+def release_board_companies(*, dry_run: bool = True, undo_dir=None) -> dict:
+    """Release the companies the hourly pass hid as bare while they had a live engineering board.
+    dry_run reads and reports. Applying writes an undo file (id, old status, old reason) and records the
+    released ids in the setting RELEASE_KEY for regate_released()."""
+    import json
+    from datetime import datetime
+
+    from jobhunter import ROOT
+    from jobhunter.db import get_setting, set_setting
+
+    init_db()
+    with get_session() as s:
+        live = set(s.exec(select(AtsBoard.company_id).where(AtsBoard.status == "live", AtsBoard.eng_job_count > 0,
+                                                            AtsBoard.company_id.is_not(None))).all())
+        rows = [c for c in s.exec(select(Company).where(Company.status == "quarantined")).all()
+                if c.id in live and (c.status_reason or "").startswith(RELEASED_REASON)]
+        active_keys = {k for k in s.exec(select(Company.name_key).where(Company.status.is_(None))).all() if k}
+        seen: set[str] = set()
+        release, hold = [], defaultdict(list)
+        for c in sorted(rows, key=lambda c: c.id):
+            why = _hold_reason(c, active_keys, seen)
+            if why:
+                hold[why.split(":")[0]].append((c.id, c.name, why))
+                continue
+            seen.add(c.name_key or admission.name_key(c.name))
+            release.append(c)
+        out = {"dry_run": dry_run, "candidates": len(rows), "release": len(release),
+               "hold": {k: len(v) for k, v in hold.items()},
+               "hold_examples": {k: [n for _i, n, _w in v[:3]] for k, v in hold.items()},
+               "release_examples": [c.name for c in release[:10]]}
+        if dry_run:
+            return out
+        undo_dir = undo_dir or (ROOT / "data" / "undo")
+        undo_dir.mkdir(parents=True, exist_ok=True)
+        undo = undo_dir / f"release-board-companies-{datetime.now():%Y%m%d-%H%M%S}.json"
+        undo.write_text(json.dumps([{"id": c.id, "name": c.name, "status": c.status, "status_reason": c.status_reason}
+                                    for c in release], indent=1), encoding="utf-8")
+        for c in release:
+            c.status, c.status_reason = None, None
+            c.fill_state = None                        # back into the fill queue
+            s.add(c)
+        s.commit()
+        prior = json.loads(get_setting(s, RELEASE_KEY, "[]") or "[]")
+        set_setting(s, RELEASE_KEY, json.dumps(sorted(set(prior) | {c.id for c in release})))
+        out["undo_file"] = str(undo)
+        return out
+
+
+def regate_released(*, dry_run: bool = False) -> dict:
+    """Hourly: re-check each released company once there is something to read — polled roles or a filled
+    description. Not a software employer (no polled role is a software title), an agency, hardware or
+    famous → quarantined again with that reason. A company is checked until it has been judged once."""
+    import json
+
+    from jobhunter import normalize as norm
+    from jobhunter.db import get_setting, set_setting
+
+    with get_session() as s:
+        pending = json.loads(get_setting(s, RELEASE_KEY, "[]") or "[]")
+        if not pending:
+            return {"pending": 0}
+        keep_waiting, judged, requarantined = [], 0, defaultdict(int)
+        for cid in pending:
+            c = s.get(Company, cid)
+            if c is None or c.status is not None:
+                continue
+            titles = [t for t in s.exec(select(Job.title).where(Job.company_id == cid)).all() if t]
+            if not titles and not (c.description or "").strip():
+                keep_waiting.append(cid)
+                continue
+            judged += 1
+            why = _hold_reason(c, set(), set())
+            if not why and titles and not any(norm.title_relevant(t) for t in titles):
+                why = "non-software: none of its open roles is a software role"
+            if why and why.startswith("duplicate"):
+                why = None
+            if why:
+                requarantined[why.split(":")[0]] += 1
+                if not dry_run:
+                    c.status, c.status_reason = "quarantined", f"released 2026-12-06, re-checked: {why}"[:300]
+                    s.add(c)
+        if not dry_run:
+            s.commit()
+            set_setting(s, RELEASE_KEY, json.dumps(keep_waiting))
+        return {"pending": len(pending), "judged": judged, "still_waiting": len(keep_waiting),
+                "requarantined": dict(requarantined)}

@@ -291,3 +291,87 @@ def test_bounce_levels_amber_over_3_red_over_5(rate, level):
     from jobhunter import metrics
 
     assert metrics.bounce_level(rate) == level
+
+
+# ------------------------------------------------------------------ option 2 (2026-12-06): who never goes in
+
+@pytest.mark.parametrize("co,why", [
+    (dict(name="micro1"), "gig marketplace / staffing"),
+    (dict(name="Connect Talent Solutions"), "gig marketplace / staffing"),
+    (dict(name="Prospect Infosystems Inc"), "IT services / staffing"),
+    (dict(name="Acme", description="An IT services company offering staff augmentation."), "IT services / staffing"),
+    (dict(name="GE HealthCare", team_size=60300), "big company (1,000+ employees)"),
+    (dict(name="Plata", size_band="1,001-5,000 employees"), "big company (1,000+ employees)"),
+])
+def test_big_gig_and_it_services_companies_never_go_in(co, why):
+    assert csvout.company_excluded(Company(**co)) == why
+
+
+def test_a_listed_name_is_excluded_with_its_reason(monkeypatch):
+    monkeypatch.setattr(csvout, "EXCLUDE_NAMES", {"metlife": "big name"})
+    assert csvout.company_excluded(Company(name="MetLife")) == "big name"
+
+
+@pytest.mark.parametrize("co", [dict(name="Nudge", team_size=11), dict(name="Zenskar", size_band="51-200 employees"),
+                                dict(name="Sequoia Technologies", team_size=3)])
+def test_small_software_companies_stay_in(co):
+    assert csvout.company_excluded(Company(**co)) is None
+
+
+# ------------------------------------------------------------------ first found batch fixes (2026-12-06)
+
+@pytest.mark.parametrize("name,addr,why", [
+    ("Gould St", "us@arkone.ai", "name: a page label, not a person"),
+    ("Andheri East", "india@arkone.ai", "name: a page label, not a person"),
+    ("Grievance Officer", "grievances@pocketfm.com", "name: a page label, not a person"),
+    ("Reach Us", "pratap.sekhar@sstpath.com", "name: a page label, not a person"),
+    ("Bansal Title", "apurvbansal@zenskar.com", "name: a page label, not a person"),
+    ("Zenskar Mahesh", "mahesh@zenskar.com", "name: carries the company's name"),
+    ("Roopena Agrahara", "emailhi@primetrace.com", "name: does not match the address"),
+])
+def test_a_page_label_is_not_the_person_at_the_address(name, addr, why):
+    co = Company(name={"zenskar.com": "Zenskar"}.get(addr.split("@")[1], "Acme"))
+    assert csvout.name_problem(_found(name=name, email_unverified=addr), co) == why
+
+
+@pytest.mark.parametrize("name,addr", [("Abhi Bhat", "abhishek.bhat@lyzr.ai"), ("Makam Sri", "sriharsha@aititude.in"),
+                                       ("Mathews", "mathews.p@egov.org.in"), ("Shubham", "shubham.s@pocketfm.com")])
+def test_a_real_name_that_matches_its_address_passes(name, addr):
+    assert csvout.name_problem(_found(name=name, email_unverified=addr, name_source="address-first"),
+                               Company(name="Acme")) is None
+
+
+def test_an_address_on_another_organisations_domain_is_left_out():
+    c = _found(name="Christian Henkel", email_unverified="christian.henkel2@de.bosch.com", email_kind="other")
+    assert csvout.found_problem(c) == "address on another organisation's domain"
+
+
+@pytest.mark.parametrize("title", ["SDE Intern - Full Stack (AI Assisted )(Unpaid)", "Founding Engineer (equity-only)"])
+def test_unpaid_roles_never_go_in(title):
+    job = _job(title=title)
+    assert csvout.role_ok(job, Company(id=1, name="Acme", company_score=90), datetime(2026, 12, 6)) == "unpaid"
+
+
+def test_metallurgist_is_not_software():
+    from jobhunter import normalize
+
+    assert not normalize.title_relevant("Junior Metallurgist / Engineer")
+
+
+def test_a_void_batch_frees_its_people_and_cannot_be_marked_done(s, tmp_path, monkeypatch):
+    from jobhunter.outreach import handoff
+
+    monkeypatch.setattr(handoff, "ROOT", tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "b.csv").write_text("x")
+    c = _contact(email="asha.dev@acme.dev", email_status="real", email_source="provider", email_proof_url="https://x")
+    s.add(Company(id=1, name="Acme")); s.add(c); s.commit()
+    s.add(CsvBatch(n=2, count=1, kind="cold", path="data/b.csv"))
+    s.add(CsvBatchContact(batch_n=2, contact_id=c.id, company_id=1)); s.commit()
+    assert c.id in handoff.spent_contact_ids(s)
+    out = handoff.void(s, "CSV2", "junk names")
+    assert out["voided"] and out["file"] == "data/b-VOID.csv" and (tmp_path / "data" / "b-VOID.csv").exists()
+    assert c.id not in handoff.spent_contact_ids(s) and c.id not in csvout.offered_contact_ids(s)
+    assert s.get(CsvBatch, 2) is not None                          # kept, never deleted
+    with pytest.raises(ValueError):
+        handoff.mark_done(s, "CSV2")

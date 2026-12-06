@@ -1823,6 +1823,17 @@ def csv_make(kind: str = typer.Option("cold", help="cold | applied"),
     _echo(out)
 
 
+@csv_app.command("void")
+def csv_void(batch: str, reason: str = typer.Option(..., "--reason", help="why it was withdrawn")) -> None:
+    """Withdraw a batch that was never handed over (CSV<n>): its rows stay, marked void; its file is
+    renamed …-VOID.csv; its people may be offered again. A batch marked mailed is refused."""
+    from jobhunter.db import get_session
+    from jobhunter.outreach import handoff
+
+    with get_session() as s:
+        _echo(handoff.void(s, batch, reason))
+
+
 @csv_app.command("results")
 def csv_results(path: Path, dry_run: bool = typer.Option(False, "--dry-run")) -> None:
     """Import his n8n results sheet (same as scripts/import_send_results.py)."""

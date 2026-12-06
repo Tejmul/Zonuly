@@ -85,6 +85,8 @@ _TITLE_EXCLUDE = re.compile(
     # 2026-12-06 (P4): "Electro Optics Engineering Intern", "Lab Engineer/Assistant-Electronics"
     r"electronics?|optics?|electro[- ]?optic\w*|photonics?|vlsi|semiconductor|pcb|analog|"
     r"lab (?:engineer|assistant|technician|associate)|laboratory|"
+    # 2026-12-06: "Junior Metallurgist / Engineer" reached the first found batch
+    r"metallurg\w*|chemist|process engineer|production engineer|"
     r"technician|field|quality|qa manager|"
     r"apprentice|co[- ]?op)\b",
     re.I,
