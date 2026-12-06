@@ -152,7 +152,7 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
         col(Application.status).in_(LIVE), col(Application.company_id).is_not(None))).all())
     since = now - timedelta(days=days)
     stmt = select(Job).where(col(Job.closed_at).is_(None), col(Job.company_id).is_not(None),
-                             Job.fresher == fresher.FRESHER)
+                             fresher.eligible_clause(Job))
     by_company: dict[int, list[Job]] = {}
     companies: dict[int, Company | None] = {}
     for j in session.exec(stmt).all():
@@ -191,14 +191,15 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
             score = j.apply_score if j.apply_score is not None else cs.apply_score(j, c, parts)
             new = (j.first_seen_at or datetime.min) >= day_ago or (j.posted_at or datetime.min) >= day_ago
             total = round(score + (NEW_BOOST if new else 0), 1)
-            key = (total, _when(j) or datetime.min)
+            key = (total, j.eligibility_level == fresher.FRESHER, _when(j) or datetime.min)
             if best is None or key > best[0]:
                 best = (key, j, total, new)
         _, j, total, new = best
         pol = rp.classify(j.location, j.description)
         p = paymod.job_pay(j, c)
         picks.append(Pick(j, c, total, new, pol, p, reason_line(j, c, pol, p, new, now)))
-    picks.sort(key=lambda x: (x.score, _when(x.job) or datetime.min), reverse=True)
+    picks.sort(key=lambda x: (x.score, x.job.eligibility_level == fresher.FRESHER, _when(x.job) or datetime.min),
+               reverse=True)          # P10.3: fresher before early career at an equal score
     return picks
 
 

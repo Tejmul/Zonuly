@@ -279,6 +279,9 @@ class Job(SQLModel, table=True):
     # before_flush hook whenever the title or description changes. "fresher" is said, never assumed.
     fresher: Optional[str] = Field(default=None, index=True)
     fresher_why: Optional[str] = None
+    # P10.3 (2026-12-07): fresher | early_career | not_eligible — fresher.level(), set by the same hook.
+    # Today's 10 and the CSV take both eligible levels; fresher ranks first at an equal score.
+    eligibility_level: Optional[str] = Field(default=None, index=True)
     # the posting itself says "work from anywhere / no visa needed" — the ideal company
     remote_anywhere: bool = Field(default=False, index=True)
     company_id: Optional[int] = Field(default=None, foreign_key="company.id", index=True)
@@ -1284,9 +1287,12 @@ def _classify_fresher(session, _flush_context, _instances) -> None:
         hint = norm_title_hint(obj)
         v = fresher.classify(obj.title, (obj.description or "") + (f"\nExperience: {hint}" if hint else ""))
         if v.status == fresher.UNKNOWN and obj.fresher and obj.description is None and obj.description_hash:
-            continue    # P4: the text was read once and dropped (P0.2) — its verdict stands
+            # P4: the text was read once and dropped (P0.2) — its verdict stands; the level follows it
+            obj.eligibility_level = fresher.level(obj.title, None, obj.fresher, obj.fresher_why)
+            continue
         obj.fresher = v.status
         obj.fresher_why = (v.why + (f" — “{v.quote}”" if v.quote and v.quote != obj.title else ""))[:400]
+        obj.eligibility_level = fresher.level(obj.title, obj.description, v.status, v.why)
         if obj in session.new:
             _gate_description(obj, fresher)     # new rows only: a stored description is never removed
 
