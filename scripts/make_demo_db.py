@@ -148,6 +148,15 @@ def slim(con: sqlite3.Connection, existing: set[str]) -> dict:
         cur = con.execute("update job set description = null, selection_why = null "
                           "where is_senior = 1 and (description is not null or selection_why is not null)")
         out["senior_job_texts_dropped"] = cur.rowcount
+        # 2026-12-06: the board index took the snapshot to 253 MB. Closed roles and roles judged not for a
+        # fresher are never offered either (Today's 10 and the CSV read open fresher roles only); each keeps
+        # its title, link and verdict, and loses only its posting text (~32 MB).
+        cols = {r[1] for r in con.execute("pragma table_info(job)")}
+        if {"closed_at", "fresher"} <= cols:
+            cur = con.execute("update job set description = null, selection_why = null "
+                              "where (closed_at is not null or fresher = 'not_fresher') "
+                              "and (description is not null or selection_why is not null)")
+            out["closed_or_not_fresher_texts_dropped"] = cur.rowcount
     compacted = 0
     for table, column in _JSON_COLUMNS:
         if table not in existing:
