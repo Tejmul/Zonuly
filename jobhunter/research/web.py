@@ -56,7 +56,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from jobhunter import CONFIG, channels
+from jobhunter import CONFIG, ROOT, channels
 from jobhunter.research import backends, cache, reach
 from jobhunter.research.models import Page, SearchResult
 from jobhunter.scrapers.base import html_to_text
@@ -575,10 +575,16 @@ def _parse_jina_ddg(text: str, limit: int) -> list[SearchResult]:
 # rest it like the other engines.
 
 YAHOO = "https://search.yahoo.com/search"
-_YAHOO_GAP_S = float(RESEARCH.get("yahoo_min_gap_seconds", 4.0))
+# 2026-12-06 (the first evening): at a 4 s gap per process, the tick and a people run together got Yahoo
+# answering 500 to everything within a minute, for ~15 min. So: one gap shared by every process (a file
+# lock), Yahoo kept for LinkedIn profile searches (the referrals — Tejmul's priority), and a 500 or 429
+# rests it at once for `yahoo_block_cooldown_seconds`.
+_YAHOO_GAP_S = float(RESEARCH.get("yahoo_min_gap_seconds", 12.0))
+_YAHOO_BLOCK_S = float(RESEARCH.get("yahoo_block_cooldown_seconds", 900))
+YAHOO_FOR = tuple(RESEARCH.get("yahoo_reserved_for") or ("linkedin.com/in",))
+_YAHOO_PACE = ROOT / "data" / "yahoo.pace"
 _YAHOO_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) "
              "Version/17.0 Safari/605.1.15")
-_yahoo_last = 0.0
 _yahoo_lock = threading.Lock()
 _Y_BLOCK = re.compile(r'<div class="dd algo algo-sr[^"]*"')
 _Y_HREF = re.compile(r'<a [^>]*href="([^"]+)"')
@@ -627,17 +633,38 @@ def _parse_yahoo(text: str, limit: int) -> list[SearchResult]:
     return out
 
 
+def _yahoo_turn(rest_s: float | None = None) -> None:
+    """Wait for this machine's next Yahoo slot, shared by every process through a file lock (the file
+    holds the epoch second of the next allowed request). With `rest_s`, push that slot out instead."""
+    import fcntl
+
+    _YAHOO_PACE.parent.mkdir(parents=True, exist_ok=True)
+    with open(_YAHOO_PACE, "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.seek(0)
+        try:
+            nxt = float(fh.read().strip() or 0)
+        except ValueError:
+            nxt = 0.0
+        now = time.time()
+        if rest_s is not None:
+            nxt = max(nxt, now + rest_s)
+        else:
+            if nxt > now:
+                time.sleep(min(nxt - now, _YAHOO_BLOCK_S))
+            nxt = time.time() + _YAHOO_GAP_S
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{nxt:.1f}")
+
+
 def _yahoo_search(query: str, limit: int, timeout: int) -> list[SearchResult]:
     """Keyless web search: Yahoo's public results page, paced. Network call."""
-    global _yahoo_last
     if _kl_cooling("yahoo"):
         _errors.append("yahoo: cooling down after repeated failures")
         return []
     with _yahoo_lock:
-        wait = _YAHOO_GAP_S - (time.monotonic() - _yahoo_last)
-        if wait > 0:
-            time.sleep(wait)
-        _yahoo_last = time.monotonic()
+        _yahoo_turn()
     r = None
     for attempt in range(2):                         # Yahoo answers an odd 500 with an empty body: one retry
         try:
@@ -652,6 +679,10 @@ def _yahoo_search(query: str, limit: int, timeout: int) -> list[SearchResult]:
         time.sleep(3)
     if r.status_code >= 400 or not r.text:
         _kl_fail("yahoo", f"HTTP {r.status_code}")
+        if r.status_code >= 500 or r.status_code == 429:      # Yahoo's throttle: rest now, not after three
+            _kl_state["yahoo"]["cool_until"] = time.monotonic() + _YAHOO_BLOCK_S
+            _kl_state["yahoo"]["fails"] = 0
+            _yahoo_turn(rest_s=_YAHOO_BLOCK_S)
         return []
     results = _parse_yahoo(r.text, limit)
     _kl_ok("yahoo", results)
@@ -727,6 +758,8 @@ def search(
         elif backend in ("jina-ddg", "jina-startpage", "yahoo"):
             if category or days or include_domains:
                 continue   # no index categories or date filter here; do not answer a different question
+            if backend == "yahoo" and not any(k in query for k in YAHOO_FOR):
+                continue   # Yahoo's small budget goes to the LinkedIn referrer search
             tried.append(backend)
             run = {"jina-ddg": _jina_ddg_search, "jina-startpage": _jina_startpage_search,
                    "yahoo": _yahoo_search}[backend]

@@ -1424,6 +1424,9 @@ research:
   scrapedo_monthly: 1000
   scrapedo_daily: 120
   exa_daily_cap: 100
+  yahoo_min_gap_seconds: 12          # 2026-12-06: one Yahoo request per 12 s on this machine, all processes together
+  yahoo_block_cooldown_seconds: 900  # a 500 / 429 from Yahoo is its throttle: rest 15 min
+  yahoo_reserved_for: [linkedin.com/in]   # Yahoo only for LinkedIn referrer searches
   x_daily_searches: 10
   x_min_gap_seconds: 30
   backends:
