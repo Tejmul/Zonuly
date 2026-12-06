@@ -300,18 +300,20 @@ def doctor() -> None:
         mark = "OK  " if ok else "MISS"
         typer.echo(f"[{mark}] {name}" + ("" if ok else f"  ->  {hint}"))
 
-    # social brief P9.1 (2026-12-06): X is official API only — X session cookies must never come back
+    # 2026-12-06 evening (Tejmul): the logged-in X search is back — report the session, never fail on it
     from jobhunter.research import x_search
 
     x_cookies = x_search.cookies_present()
-    typer.echo(("[FAIL] X session cookies are set: " + ", ".join(x_cookies) +
-                "  ->  remove them from .env; X is official API only, never cookies or scrapers")
-               if x_cookies else "[OK  ] No X session cookies (official API only)")
+    if x_search.session_present():
+        b = x_search.budget()
+        typer.echo(f"[OK  ] X session on (read-only search, {b['used']}/{b['cap']} today)")
+    elif x_cookies:
+        typer.echo("[MISS] X cookies set but research.x_session_enabled is false  ->  X search stays off")
+    else:
+        typer.echo("[MISS] No X session cookies  ->  X_AUTH_TOKEN + X_CT0 in .env (a throwaway account)")
 
     typer.echo("")
     _echo(matcher.counts())
-    if x_cookies:
-        raise typer.Exit(1)
 
 
 @app.command(name="backup")
@@ -1142,7 +1144,7 @@ def research_x_search(
     limit: int = typer.Option(20, help="How many posts"),
     fresh: bool = typer.Option(False, help="Bypass the 24h cache"),
 ) -> None:
-    """Disabled for good (social brief P9.1): X is official API only, never cookies or scrapers."""
+    """Live X search through the session in .env — read-only, capped per day, gapped. Records only."""
     _setup_logging()
     from jobhunter.research import x_search
 
