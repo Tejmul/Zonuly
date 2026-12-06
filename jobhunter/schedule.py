@@ -280,6 +280,7 @@ RUNNERS: dict[str, str] = {
     "index.discover": "jobhunter.index_discover:run",  # P2
     "feeds.fast": "jobhunter.feeds:run_fast",          # P3
     "funding.rss": "jobhunter.feeds:run_funding",      # P3
+    "funding.formd": "jobhunter.feeds:run_formd",      # P3 (off until the SEC User-Agent email is set)
 }
 
 #: job -> scrape_run kind

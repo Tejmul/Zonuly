@@ -1084,6 +1084,33 @@ def admit_funding_rss() -> HarvestStats:
     return stats
 
 
+def admit_formd(days: int = 1) -> HarvestStats:
+    """US technology raises from SEC Form D (master brief P3): each filing is admitted with its amount and
+    first-sale date, then flows into probe → roles → people like any funding-news company."""
+    import asyncio
+
+    from jobhunter.scrapers import sec_formd
+
+    init_db()
+    stats = HarvestStats("sec-formd")
+    rows = asyncio.run(sec_formd.fetch(days))
+    stats.seen = len(rows)
+    with get_session() as session:
+        for r in rows:
+            fund = {"stage": None, "amount_usd_m": r.get("amount_usd_m"),
+                    "announced": r.get("first_sale") or r.get("file_date"),
+                    "evidence": f"SEC Form D {r.get('adsh')}: {r.get('industry')}, "
+                                f"${r.get('amount_usd_m')}M sold" if r.get("amount_usd_m") else f"SEC Form D {r.get('adsh')}"}
+            stats.candidates += 1
+            _upsert(session, name=r["name"], website=None, source="sec-formd", description=None,
+                    region=r.get("region"), note=f"SEC Form D {r.get('file_date')}: {r.get('industry')}",
+                    funding=fund, claim={"text": fund["evidence"][:200], "url": r.get("url"), "by": None},
+                    stats=stats, headline=True)
+        session.commit()
+    log.info("admit_formd: %s", stats.as_dict())
+    return stats
+
+
 # ZONULY ▸ scraping · data ingestion · admission gate · filtering · enrichment ▸ data ingestion · company discovery ▸ harvest.discover_funded(): Admit new companies that the existing funding-press scraper (research.find…
 def discover_funded(*, topics: list[str] | None = None, per_topic: int = 8, max_searches: int = 30) -> HarvestStats:
     """Admit new companies that the existing funding-press scraper (research.find_startups)
