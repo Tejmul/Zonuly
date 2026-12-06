@@ -1158,7 +1158,15 @@ def upskill_view(refresh: bool = False) -> dict:
     """What is missing from the profile, ranked by expected offers gained across the shortlist."""
     from jobhunter import upskill
 
-    return upskill.analyse(refresh=refresh)
+    try:
+        return upskill.analyse(refresh=refresh)
+    except Exception as e:  # noqa: BLE001 — 2026-12-06: name the failure (the hosted logs are out of reach)
+        import os
+        import traceback
+
+        log.exception("upskill failed")
+        at = [f"{os.path.basename(f.filename)}:{f.lineno}" for f in traceback.extract_tb(e.__traceback__)[-3:]]
+        raise HTTPException(500, f"upskill: {type(e).__name__}: {str(e)[:160]} at {' < '.join(reversed(at))}")
 
 
 # ZONULY ▸ ai model call · llm ▸ api · fastapi controllers ▸ class api.UpskillMark
