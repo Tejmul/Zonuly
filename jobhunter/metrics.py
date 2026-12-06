@@ -382,21 +382,44 @@ __all__ = ["HAS_ADDRESS", "IS_PERSON", "TRACKED", "address_counts_by_company", "
            "unique_companies_by_source"]
 
 
-def bounce_rate_by_status(session) -> dict[str, dict]:
+def bounce_level(rate: float | None) -> str | None:
+    """P5: amber above 3 %, red above 5 % (config csv.bounce_amber / bounce_red)."""
+    from jobhunter import CONFIG
+
+    if rate is None:
+        return None
+    c = CONFIG.get("csv") or {}
+    return ("red" if rate > float(c.get("bounce_red", 0.05)) else
+            "amber" if rate > float(c.get("bounce_amber", 0.03)) else "ok")
+
+
+def last_reported_batch(session) -> int | None:
+    """The newest CSV batch his n8n results were imported for."""
+    from jobhunter.db import CsvBatchContact
+
+    return session.exec(select(func.max(CsvBatchContact.batch_n))
+                        .where(col(CsvBatchContact.result).is_not(None))).first()
+
+
+def bounce_rate_by_status(session, batch_n: int | None = None) -> dict[str, dict]:
     """P5: of the CSV rows his n8n flow reported on (scripts/import_send_results.py), how many bounced —
-    verified addresses apart from found ones. rate is None until a row of that kind has a result."""
+    verified addresses apart from found ones; one batch when `batch_n` is given. rate is None until a row of
+    that kind has a result; level is ok | amber | red."""
     from jobhunter.db import CsvBatchContact
 
     out: dict[str, dict] = {}
-    rows = session.exec(select(CsvBatchContact.email_status, CsvBatchContact.result, func.count())
-                        .where(col(CsvBatchContact.result).is_not(None))
-                        .group_by(CsvBatchContact.email_status, CsvBatchContact.result)).all()
+    q = (select(CsvBatchContact.email_status, CsvBatchContact.result, func.count())
+         .where(col(CsvBatchContact.result).is_not(None)))
+    if batch_n is not None:
+        q = q.where(CsvBatchContact.batch_n == batch_n)
+    rows = session.exec(q.group_by(CsvBatchContact.email_status, CsvBatchContact.result)).all()
     for status, result, n in rows:
         d = out.setdefault(status or "unknown", {"reported": 0, "bounced": 0, "rate": None})
         d["reported"] += n
         d["bounced"] += n if result == "bounced" else 0
     for d in out.values():
         d["rate"] = round(d["bounced"] / d["reported"], 3) if d["reported"] else None
+        d["level"] = bounce_level(d["rate"])
     for k in ("verified", "found"):
-        out.setdefault(k, {"reported": 0, "bounced": 0, "rate": None})
+        out.setdefault(k, {"reported": 0, "bounced": 0, "rate": None, "level": None})
     return out

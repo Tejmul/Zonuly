@@ -97,7 +97,7 @@ export default function TodayPage() {
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Csv today={t.csv_today ?? null} latest={t.csv_latest ?? null} bounce={t.bounce_rate} />
+        <Csv today={t.csv_today ?? null} latest={t.csv_latest ?? null} bounce={t.bounce_rate} batch={t.bounce_batch ?? null} />
         <HighPay rows={t.new_high_pay_companies ?? []} />
       </div>
 
@@ -192,7 +192,13 @@ function pctOf(b?: BounceRate) {
   return `${(b.rate * 100).toFixed(1)}%`;
 }
 
-function Csv({ today, latest, bounce }: { today: ScrapeRun | null; latest: ScrapeRun | null; bounce: TodayPayload["bounce_rate"] }) {
+function bounceHint(b: BounceRate | undefined) {
+  if (!b || !b.reported) return "no results imported";
+  const word = b.level === "red" ? " · red: over 5%" : b.level === "amber" ? " · amber: over 3%" : "";
+  return `${nf.format(b.bounced)} of ${nf.format(b.reported)} reported${word}`;
+}
+
+function Csv({ today, latest, bounce, batch }: { today: ScrapeRun | null; latest: ScrapeRun | null; bounce: TodayPayload["bounce_rate"]; batch: string | null }) {
   const r = latest;
   const path = csvPath(r);
   const rows = csvRows(r);
@@ -238,11 +244,11 @@ function Csv({ today, latest, bounce }: { today: ScrapeRun | null; latest: Scrap
         )}
       </div>
       <div className="grid grid-cols-2 divide-x divide-line border-t border-line">
-        <Stat label="Bounce rate, verified" value={pctOf(v)} hint={v ? `${nf.format(v.bounced)} of ${nf.format(v.reported)} reported` : "no results imported"} />
-        <Stat label="Bounce rate, found" value={pctOf(f)} hint={f ? `${nf.format(f.bounced)} of ${nf.format(f.reported)} reported` : "no results imported"} />
+        <Stat label={`Bounce rate, verified${batch ? ` · ${batch}` : ""}`} value={pctOf(v)} hint={bounceHint(v)} tone={v?.level} />
+        <Stat label={`Bounce rate, found${batch ? ` · ${batch}` : ""}`} value={pctOf(f)} hint={bounceHint(f)} tone={f?.level} />
       </div>
       <p className="border-t border-line px-4 py-2 text-[11.5px] text-ink-3">
-        From his n8n result sheets. A dash means no result has been imported for that kind of address yet.
+        From his n8n result sheets, for the newest batch with results. Amber above 3%, red above 5%. A dash means no result has been imported for that kind of address yet.
       </p>
     </section>
   );

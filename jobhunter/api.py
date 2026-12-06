@@ -2053,8 +2053,10 @@ def today_page() -> dict:
             # P6: Today's 10 — this morning's list and the count per status
             "today10": {"cards": _today10.listing(session, day=_today10.ist_day(), limit=10),
                         "counts": _today10.counts(session)},
-            # P5: bounces from his n8n result sheets, verified vs found
-            "bounce_rate": metrics.bounce_rate_by_status(session),
+            # P5: bounces from his n8n result sheets, verified vs found — the last batch with results
+            "bounce_batch": (f"CSV{_bn}" if (_bn := metrics.last_reported_batch(session)) is not None else None),
+            "bounce_rate": metrics.bounce_rate_by_status(session, _bn),
+            "bounce_rate_all": metrics.bounce_rate_by_status(session),
             "new_high_pay_companies": metrics.new_high_pay_companies(session, day_ago),
             "apply_list": next((c for c in verdict["pipeline"] if c["key"] == "apply_list"), None),
             "csv_today": _run_row(exp) if exp else None,

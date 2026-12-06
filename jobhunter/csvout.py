@@ -16,8 +16,10 @@ Who goes in, in order (each rule is config `csv:` / `targeting:`):
 2. The person: a person (not quarantined, not do-not-contact), an address that is
    verified  contact.email, email_status "real" (proved), or
    found     contact.email_unverified from a real source (page | github | provider), not constructed
-             (db.looks_guessed / email_proof.name_shaped), not an inbox / no-person / risky / bounced —
-             only when csv.include_found is on (checkpoint B, his OK).
+             (db.looks_guessed / email_proof.name_shaped), not an inbox / no-person / risky / bounced, not
+             a GitHub noreply, not a GitHub address with no commit in 18 months, and the affiliation check
+             says they still work there (found_problem) — only when csv.include_found is on (checkpoint B,
+             his OK on 2026-12-06). A company-domain address beats a personal one for the same person.
    Never a person in any earlier batch, never an address already written to (the Email table and every
    sheet in data/merge_sent/), never a company that was in a cold batch in the last 7 days.
 3. Order: applied rows first, then roles posted in the last 7 days, then company_score. Within a company:
@@ -80,6 +82,14 @@ UNKNOWN_PAY_MIN_SCORE = float(_T.get("unknown_pay_min_score", 45))
 #: found = an address someone published (a page, a commit, a provider's own listing) that nobody built
 FOUND_SOURCES = ("page", "github", "provider")
 _FOUND_STATUS_OK = ("", "fake:not-proved", "fake:unknown")
+# 2026-12-06, Tejmul's filters for found rows (checkpoint B OK): no GitHub noreply, no GitHub address whose
+# latest commit is older than 18 months, no shared inbox, and the affiliation check must say they still work
+# there. A company-domain address beats a personal one for the same person.
+FOUND_MAX_COMMIT_DAYS = int(round(float(_C.get("found_github_max_commit_months", 18)) * 30.44))
+FOUND_AFFILIATION = tuple(_C.get("found_affiliation") or ("verified-current", "likely-current"))
+_ROLE_INBOX = re.compile(r"^(?:info|hello|hi|hey|hr|careers?|jobs?|support|contact|admin|team|office|sales|"
+                         r"press|media|recruit\w*|talent|people|help|mail|enquir\w*|inquir\w*|marketing|security|"
+                         r"privacy|legal|billing|founders?|noreply|no-reply|do-not-reply)(?:[._+-][^@]*)?@", re.I)
 _ROLE_CLASS_WORDS = {"ml": r"\b(ml|machine learning|ai|llm|data scien|applied scien)", "data": r"\bdata\b",
                      "frontend": r"front[- ]?end|react|ui\b", "backend": r"back[- ]?end|platform|infra|api",
                      "mobile": r"ios|android|mobile|flutter|react native", "devops": r"devops|sre|reliab|cloud",
@@ -250,8 +260,53 @@ def address_of(c: Contact, include_found: bool | None = None) -> tuple[str, str]
     from jobhunter import email_proof
 
     if looks_guessed(c) or email_proof.name_shaped(c.email_unverified, c.name):
+        return None                                   # never guessed, never pattern-made: unchanged
+    if found_problem(c):
         return None
     return c.email_unverified.strip().lower(), "found"
+
+
+def found_problem(c: Contact, now: datetime | None = None) -> str | None:
+    """Why a found address may not go in (None = it may): Tejmul's filters of 2026-12-06."""
+    addr = (c.email_unverified or "").strip().lower()
+    if addr.endswith("users.noreply.github.com"):
+        return "github noreply"
+    if (c.email_kind or "") == "generic" or _ROLE_INBOX.match(addr):
+        return "shared inbox"
+    if (c.email_source or "") == "github":
+        last = c.last_commit_at
+        if last is None or ((now or utcnow()) - last.replace(tzinfo=None)).days > FOUND_MAX_COMMIT_DAYS:
+            return "github, last commit over 18 months ago"
+    if (c.affiliation or "") not in FOUND_AFFILIATION:
+        return "affiliation check does not say they still work there"
+    return None
+
+
+def company_domain(addr: str, company: Company | None, contact: Contact | None = None) -> bool:
+    """Is the address on the company's own domain?"""
+    if contact is not None and (contact.email_kind or "") == "company":
+        return True
+    dom = addr.rsplit("@", 1)[-1].lower()
+    site = (company.domain or "") if company else ""
+    if not site and company and company.website:
+        from jobhunter import admission
+        site = admission.registrable(admission.host_of(company.website)) or ""
+    site = site.lower()
+    return bool(site) and (dom == site or dom.endswith("." + site))
+
+
+def one_per_person(chosen: list[tuple[Contact, tuple[str, str]]], company: Company | None
+                   ) -> tuple[list[tuple[Contact, tuple[str, str]]], int]:
+    """One row a person (same name at the company): verified first, then a company-domain address over a
+    personal one, then referral_rank. Returns the rows in that order and how many were dropped."""
+    best: dict[str, tuple] = {}
+    for p, addr in chosen:
+        key = re.sub(r"[^a-z]", "", (p.name or "").lower()) or f"id{p.id}"
+        rank = (addr[1] != "verified", not company_domain(addr[0], company, p), -(p.referral_rank or 0))
+        if key not in best or rank < best[key][0]:
+            best[key] = (rank, p, addr)
+    rows = sorted(best.values(), key=lambda x: x[0])
+    return [(p, addr) for _r, p, addr in rows], len(chosen) - len(rows)
 
 
 def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | None = None,
@@ -376,18 +431,25 @@ def build(kind: str = "cold", *, limit: int | None = None, include_found: bool |
             people = s.exec(select(Contact).where(Contact.company_id == cid)).all()
             chosen = []
             for p in people:
+                if not (p.name or "").strip():
+                    _skip(plan, "person has no name")
+                    continue
                 if p.id in offered:
                     _skip(plan, "person already in a batch or mailed")
                     continue
                 addr = address_of(p, include_found)
                 if not addr:
-                    _skip(plan, "no usable address")
+                    why = found_problem(p) if (include_found if include_found is not None else INCLUDE_FOUND) \
+                        and p.email_unverified and not p.email else None
+                    _skip(plan, f"found address: {why}" if why else "no usable address")
                     continue
                 if addr[0] in sent:
                     _skip(plan, "address already written to")
                     continue
                 chosen.append((p, addr))
-            chosen.sort(key=lambda pa: (pa[1][1] != "verified", -(pa[0].referral_rank or 0)))
+            chosen, dropped = one_per_person(chosen, c)
+            for _ in range(dropped):
+                _skip(plan, "same person, a company-domain address preferred")
             if not chosen:
                 continue
             if kind == "applied":
@@ -411,9 +473,14 @@ def build(kind: str = "cold", *, limit: int | None = None, include_found: bool |
                     continue
                 job = _role_for(p, job_list)
                 first = first_name(p.name)
-                row = Row(Name=p.name or "", Company=c.name, Role=job.title, Email=addr, Email_Status=status,
-                          Subject=subject(job.title, c.name, first, n),
-                          Message=message(kind, first=first, company=c.name, role=job.title, job_url=job.url))
+                try:
+                    row = Row(Name=p.name or "", Company=c.name, Role=job.title, Email=addr, Email_Status=status,
+                              Subject=subject(job.title, c.name, first, n),
+                              Message=message(kind, first=first, company=c.name, role=job.title, job_url=job.url))
+                except ValueError as e:                # pydantic's ValidationError is a ValueError
+                    field_ = (getattr(e, "errors", lambda: [{}])() or [{}])[0].get("loc", ("row",))[0]
+                    _skip(plan, f"row failed its check: {field_}")
+                    continue
                 plan.rows.append(row)
                 plan.picks.append({"contact_id": p.id, "company_id": c.id, "job_id": job.id, "email": addr,
                                    "email_status": status})

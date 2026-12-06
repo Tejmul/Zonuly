@@ -1171,10 +1171,14 @@ today10:
 csv:
   per_company_cap: 3           # his earlier sheets used up to 5
   rows_per_csv: 500
-  include_found: false         # checkpoint B: found (not yet proved) addresses go in only after his OK
+  include_found: true          # checkpoint B: his OK 2026-12-06 — found (published, never constructed) addresses go in
+  found_github_max_commit_months: 18   # a GitHub-found address with no commit this recent is left out
+  found_affiliation: [verified-current, likely-current]   # the affiliation check must say they still work there
   cold_company_cooldown_days: 7
   new_role_days: 7             # roles posted this recently sort first
   validate_mx: true            # email-validator syntax + MX before a row is written
+  bounce_amber: 0.03           # Today page: the last batch's bounce rate is amber above 3 %…
+  bounce_red: 0.05             # …and red above 5 %, verified and found apart
   recheck_boards: true         # re-poll the included companies' boards at export time
   subjects:                    # weights; one company's contacts rotate through them
     role_at: 55                # "{Role} at {Company}"

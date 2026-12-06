@@ -264,20 +264,24 @@ export function Stat({
   value,
   hint,
   hero = false,
+  tone,
 }: {
   label: string;
   value: number | string;
   hint?: string;
   /** Exactly one per view. */
   hero?: boolean;
+  /** A threshold state; the hint should also say it in words (colour is never the only signal). */
+  tone?: "ok" | "amber" | "red" | null;
 }) {
+  const toneClass = tone === "red" ? " text-bad" : tone === "amber" ? " text-warn" : "";
   return (
-    <div className="p-4">
+    <div className={`p-4${tone === "red" ? " bg-bad-wash" : tone === "amber" ? " bg-warn-wash" : ""}`}>
       <p className="marginal">{label}</p>
       <p
         className={`tnum mt-1.5 leading-none font-medium tracking-[-0.02em] tabular-nums ${
           hero ? "text-[40px]" : "text-[26px]"
-        }`}
+        }${toneClass}`}
       >
         {typeof value === "number" ? nf.format(value) : value}
       </p>
