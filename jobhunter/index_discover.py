@@ -582,11 +582,17 @@ def run(budget_s: int = 3 * 3600, *, commoncrawl: bool = True) -> dict:
     with runs.track_run("index.verify", kind="discover") as rec:
         try:
             out["verify"] = verify(budget_s=left(0.95))
-            rec.absorb({k: v for k, v in out["verify"].items() if k != "poll"})
+            # "live" boards are the companies this run admitted: count them as new (the row said 0 new on
+            # 2026-12-06 after 21,440 boards were checked)
+            rec.absorb({k: v for k, v in out["verify"].items() if k not in ("poll", "verified_ids")}
+                       | {"fetched": out["verify"].get("checked", 0), "new": out["verify"].get("live", 0)})
         except Exception as e:  # noqa: BLE001 — what was verified is committed batch by batch; report anyway
             out["verify"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
             rec.fail(e)
-    out["report"] = report()
+    try:
+        out["report"] = report()
+    except Exception as e:  # noqa: BLE001 — the summary must not turn a finished run into a failed one
+        out["report"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
     out["seconds"] = round(time.monotonic() - t0)
     log.info("index_discover: %s", {k: v for k, v in out.items() if k != "report"})
     return out
