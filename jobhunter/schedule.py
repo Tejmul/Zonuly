@@ -52,6 +52,10 @@ def interval_seconds(name: str, spec: dict | None = None) -> int | None:
     spec = spec if spec is not None else JOBS.get(name)
     if not spec:
         return None
+    if spec.get("keep_alive"):
+        return None                                   # always on (launchd KeepAlive): no interval
+    if spec.get("every_minutes"):
+        return int(spec["every_minutes"]) * 60
     if spec.get("minutes"):
         return 3600 // max(1, len(spec["minutes"]))
     if spec.get("every_hours"):
@@ -82,6 +86,12 @@ def calendar(spec: dict, shift_min: int = 0) -> list[dict]:
             d["Weekday"] = (int(weekday) + (base.date() - datetime(2026, 1, 4).date()).days) % 7
         return d
 
+    if spec.get("keep_alive"):
+        return []
+    if spec.get("every_minutes"):
+        # launchd has no "every N minutes" that is not a divisor of 60: spell out the day (P9.6, 45 min)
+        step, first = int(spec["every_minutes"]), int(spec.get("minute", 0))
+        return [at(m // 60, m % 60) for m in range(first, 1440, step)]
     if spec.get("minutes"):
         return [at(None, int(m)) for m in spec["minutes"]]
     if spec.get("every_hours"):
@@ -139,6 +149,10 @@ def plan() -> list[dict]:
 
 
 def _describe(spec: dict) -> str:
+    if spec.get("keep_alive"):
+        return "always on (KeepAlive)"
+    if spec.get("every_minutes"):
+        return f"every {spec['every_minutes']} min from :{int(spec.get('minute', 0)):02d}"
     if spec.get("minutes"):
         return "hourly at " + "/".join(f":{int(m):02d}" for m in spec["minutes"])
     if spec.get("every_hours"):
@@ -238,6 +252,21 @@ def _plist(name: str, spec: dict, shift_min: int) -> dict:
         "RunAtLoad": False,
         "ProcessType": "Background",
         "Nice": 5,
+    } if not spec.get("keep_alive") else {
+        # P9.4: one long-lived process (the Bluesky Jetstream consumer). launchd restarts it when it exits —
+        # after its memory guard, a crash or a reboot — at most once a ThrottleInterval.
+        "Label": spec["label"],
+        "ProgramArguments": [a for a in args if a not in ("/usr/bin/caffeinate", "-i", "-s")],
+        "WorkingDirectory": str(ROOT),
+        "EnvironmentVariables": {"PATH": f"{Path.home()}/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
+                                 "HOME": str(Path.home())},
+        "StandardOutPath": logfile,
+        "StandardErrorPath": logfile,
+        "KeepAlive": True,
+        "RunAtLoad": True,
+        "ThrottleInterval": int(spec.get("throttle_seconds", 60)),
+        "ProcessType": "Background",
+        "Nice": 10,
     }
 
 
@@ -259,14 +288,15 @@ def install(names: list[str], *, dry_run: bool = False) -> dict:
         plist = _plist(name, spec, shift)
         path = agents / f"{spec['label']}.plist"
         if dry_run:
-            out[name] = {"plist": str(path), "calendar": plist["StartCalendarInterval"], "args": plist["ProgramArguments"]}
+            out[name] = {"plist": str(path), "calendar": plist.get("StartCalendarInterval", "KeepAlive"),
+                         "args": plist["ProgramArguments"]}
             continue
         LOGS.mkdir(exist_ok=True)
         subprocess.run(["launchctl", "unload", str(path)], capture_output=True)
         path.write_bytes(plistlib.dumps(plist))
         r = subprocess.run(["launchctl", "load", str(path)], capture_output=True, text=True)
         out[name] = {"plist": str(path), "loaded": r.returncode == 0, "stderr": r.stderr.strip()[:200],
-                     "calendar": plist["StartCalendarInterval"]}
+                     "calendar": plist.get("StartCalendarInterval", "KeepAlive")}
     return out
 
 
@@ -281,12 +311,17 @@ RUNNERS: dict[str, str] = {
     "feeds.fast": "jobhunter.feeds:run_fast",          # P3
     "funding.rss": "jobhunter.feeds:run_funding",      # P3
     "funding.formd": "jobhunter.feeds:run_formd",      # P3 (off until the SEC User-Agent email is set)
+    "social.mastodon": "jobhunter.scrapers.social.mastodon_tags:run",    # P9.4
+    "social.hn": "jobhunter.scrapers.hn_hiring:run_social",              # P9.4
+    "social.classify": "jobhunter.social:classify_pending",              # P9.3
+    "social.x_api": "jobhunter.scrapers.social.x_api_official:run",      # P9.4, off (checkpoint A)
 }
 
 #: job -> scrape_run kind
 RUN_KIND = {"poll.hot": "scrape", "poll.warm": "scrape", "poll.cold": "scrape", "feeds.fast": "scrape",
             "funding.rss": "discover", "funding.formd": "discover", "index.discover": "discover",
-            "today10": "export"}
+            "today10": "export", "social.mastodon": "scrape", "social.hn": "scrape", "social.x_api": "scrape",
+            "social.classify": "enrich"}
 
 
 def run_job(name: str) -> dict:

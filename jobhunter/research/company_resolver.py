@@ -51,6 +51,15 @@ NOT_COMPANY = {
     "greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "rippling.com", "gem.com", "pinpointhq.com",
     "teamtailor.com", "personio.de", "personio.com", "breezy.hr", "bamboohr.com", "smartrecruiters.com",
     "recruitee.com", "jobs.ashbyhq.com", "hnhiring.com", "builtin.com",
+    # job-board bots on Mastodon / Bluesky: their card links point at the board, not the company (2026-12-06)
+    "jobsfordevelopers.com", "jobrxiv.org", "remotive.com", "jobicy.com", "arbeitnow.com", "jooble.org",
+    "linkedin.com", "lnkd.in", "dice.com", "monster.com", "ziprecruiter.com", "simplyhired.com",
+    "careerbuilder.com", "naukri.com", "instahyre.com", "cutshort.io", "foundit.in", "hirist.tech",
+    # ATS and HR-suite hosts the resolver cannot turn into a board slug (a shortener or a tenant host)
+    "grnh.se", "myworkdayjobs.com", "workday.com", "icims.com", "jobvite.com", "applytojob.com", "jazzhr.com",
+    "paylocity.com", "ultipro.com", "adp.com", "taleo.net", "successfactors.com", "oraclecloud.com",
+    "dover.com", "jobs.dover.com", "trinethire.com", "paycomonline.net", "recruiting.paylocity.com",
+    "join.com", "homerun.co", "factorialhr.com", "zohorecruit.com", "keka.com", "darwinbox.in",
     # news
     "techcrunch.com", "bloomberg.com", "reuters.com", "theverge.com", "forbes.com", "businessinsider.com",
     "economictimes.indiatimes.com", "indiatimes.com", "yourstory.com", "inc42.com", "crunchbase.com",

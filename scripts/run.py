@@ -371,6 +371,27 @@ def schedule_run(job: str) -> None:
     _echo(schedule.run_job(job))
 
 
+social_app = typer.Typer(add_completion=False, help="Social discovery (P9): a post is a lead, never a job")
+app.add_typer(social_app, name="social")
+
+
+@social_app.command("bluesky")
+def social_bluesky(max_seconds: float = typer.Option(0, help="stop after this many seconds (0 = run until stopped)")) -> None:
+    """The Bluesky Jetstream consumer — what launchd keeps alive (schedule job social.bluesky)."""
+    _setup_logging()
+    from jobhunter.scrapers.social import bluesky_jetstream
+
+    typer.echo(bluesky_jetstream.main(max_seconds or None))
+
+
+@social_app.command("x-estimate")
+def social_x_estimate() -> None:
+    """What the official X API would cost at the configured cap (it is off: checkpoint A)."""
+    from jobhunter.scrapers.social import x_api_official
+
+    _echo(x_api_official.estimate())
+
+
 @app.command(name="health")
 def health_cmd(as_json: bool = typer.Option(False, "--json", help="the whole verdict as JSON"),
                probes: bool = typer.Option(True, help="also run the watchdog's live probes (stuck job, DB lock)")) -> None:

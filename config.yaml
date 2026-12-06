@@ -1262,6 +1262,13 @@ schedule:
     funding.formd:  {label: com.zonuly.funding.formd, command: [schedule, run, funding.formd], at: "06:00", budget_seconds: 900, lock: data/funding.lock, enabled: false}
     index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:00", weekday: 6, budget_seconds: 10800, lock: data/index.lock, enabled: true}   # P2
     today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: true}    # P6
+    # P9.6 (social brief, 2026-12-06): Bluesky is one long-lived process (launchd KeepAlive); the rest are timed.
+    # Mastodon every 45 min from :22 (the brief's :20 would sit beside the tick's :05/:35 runs less evenly).
+    social.bluesky:  {label: com.zonuly.social.bluesky, command: [social, bluesky], keep_alive: true, throttle_seconds: 60, lock: none, log: social-bluesky, enabled: true}
+    social.mastodon: {label: com.zonuly.social.mastodon, command: [schedule, run, social.mastodon], every_minutes: 45, minute: 22, budget_seconds: 600, lock: data/social-mastodon.lock, enabled: true}
+    social.hn:       {label: com.zonuly.social.hn, command: [schedule, run, social.hn], every_hours: 6, minute: 40, budget_seconds: 900, lock: data/social-hn.lock, enabled: true}
+    social.classify: {label: com.zonuly.social.classify, command: [schedule, run, social.classify], minutes: [50, 20], budget_seconds: 1200, lock: data/social-classify.lock, enabled: true}
+    social.x_api:    {label: com.zonuly.social.x_api, command: [schedule, run, social.x_api], every_hours: 12, start_hour: 8, minute: 0, budget_seconds: 600, lock: data/social-x.lock, enabled: false}   # checkpoint A: paid
 # 2026-12-06 (WP2): dead-man's-switch pings (jobhunter/heartbeat.py, Healthchecks). Off until a check
 # URL is set — preferably in .env as ZONULY_HC_TICK_FREE etc., or here under urls (tick.free: https://hc-ping.com/…).
 healthchecks:
@@ -1652,3 +1659,20 @@ social:                         # social brief P9 (jobhunter/social.py) — a po
   llm_batch: 8                  # posts per model call (5–10)
   min_confidence: 0.40          # below: stored as rejected, with the reason
   collapse_days: 14             # signals about one company domain inside this window count as one lead
+  mastodon:                     # P9.4 (2): public tag timelines, no token (checked 2026-12-06)
+    servers: [hachyderm.io, fosstodon.org, mastodon.social, mas.to]
+    tags: [hiring, getfedihired, FediHire, remotejobs, techjobs, fedihired]
+    gap_seconds: 1.0
+  bluesky:                      # P9.4 (1): Jetstream v1, public, no login, no key
+    hosts: [jetstream2.us-east.bsky.network, jetstream1.us-west.bsky.network, jetstream1.us-east.bsky.network, jetstream2.us-west.bsky.network]
+    batch_max: 100
+    batch_seconds: 60
+    report_seconds: 900
+    silent_seconds: 600
+    max_rss_mb: 300
+    max_replay_hours: 6
+  x_api:                        # P9.4 (4): the official X API — PAID (checkpoint A), off. Bearer X_API_BEARER only, never cookies
+    enabled: false
+    daily_post_cap: 300         # ≈ $1.50 a day at the price below
+    monthly_usd_cap: 50
+    price_per_post_usd: 0.005   # verify on docs.x.com before switching on

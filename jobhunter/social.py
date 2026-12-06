@@ -47,6 +47,7 @@ class Post:
     author_urls: list[str] = field(default_factory=list)    # bio / website field / pinned links
     links: list[str] = field(default_factory=list)          # facet, card and anchor links
     lang: str | None = None
+    intent: bool = False                  # the context already says hiring (HN "Who is hiring?" comments)
 
 
 @dataclass
@@ -66,11 +67,11 @@ class Counts:
 def read(post: Post) -> SocialSignal | None:
     """A post → an unsaved signal, or None when the prefilter drops it. Pure: no network, no database."""
     links = resolver.links_in(post.text, post.links)
-    kept = rules.prefilter(post.text, links, post.lang)
+    kept = rules.prefilter(post.text, links, post.lang, intent=post.intent)
     if not kept.keep:
         return None
     res = resolver.resolve(post.text, links=links, bio_urls=post.author_urls)
-    reading = rules.classify(post.text, links)
+    reading = rules.classify(post.text, links, intent=post.intent)
     score, why = rules.confidence(post.text, ats_link=res.path == "ats_link", domain=bool(res.domain),
                                   bio=post.author_bio, reading=reading)
     sig = SocialSignal(
@@ -80,7 +81,8 @@ def read(post: Post) -> SocialSignal | None:
         text=post.text[:5000], links_json=json.dumps(links[:20]) if links else None,
         signal_type=reading.signal_type, roles_json=json.dumps(reading.roles) if reading.roles else None,
         remote_scope=reading.remote_scope, job_url=res.job_url, ats_type=res.ats_type, ats_slug=res.ats_slug,
-        company_domain=res.domain, resolution_path=res.path, confidence=score, contact_mode=reading.contact_mode)
+        company_domain=res.domain, resolution_path=res.path, confidence=score, contact_mode=reading.contact_mode,
+        company_name=rules.company_from_text(post.text, hn=post.platform == "hn"))
     if score < MIN_CONFIDENCE:
         sig.status, sig.reject_reason = "rejected", f"confidence {score:.2f} < {MIN_CONFIDENCE:.2f} ({'; '.join(why) or 'no evidence'})"
     elif reading.signal_type == "other":
@@ -95,7 +97,7 @@ def ingest(platform: str, posts: list[Post], *, session=None) -> Counts:
     for p in posts:
         n.seen += 1
         links = resolver.links_in(p.text, p.links)
-        k = rules.prefilter(p.text, links, p.lang)
+        k = rules.prefilter(p.text, links, p.lang, intent=p.intent)
         if not k.keep:
             n.dropped[k.reason] = n.dropped.get(k.reason, 0) + 1
             continue

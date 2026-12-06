@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -289,3 +290,129 @@ async def fetch(http: httpx.AsyncClient, companies: list[dict] | None = None) ->
     jobs = [j for r in results if r for j in r]
     log.info("hn: %d jobs from %d threads", len(jobs), len(hits))
     return jobs
+
+
+# ------------------------------------------------------------------ social signals (social brief P9.4 (3), 2026-12-06)
+#
+# The same Algolia API, read for the social layer: every top-level comment of the newest "Ask HN: Who is
+# hiring?" thread becomes one social_signal (platform hn) — pulled in full when the thread appears, then
+# again every 6 h for 10 days for late comments (one request a pull) — and once a day the last day's
+# "Launch HN", "founding engineer" and "we're hiring" stories and comments. A comment that invites email
+# ("email me at …") gets contact_mode "email"; the address stays on the signal as found evidence.
+
+ALGOLIA = "https://hn.algolia.com/api/v1"
+HN_ITEM_URL = "https://news.ycombinator.com/item?id={id}"
+THREAD_DAYS = 10
+THREAD_EVERY_H = 6
+SEARCH_EVERY_H = 22
+DAILY_QUERIES = ('"Launch HN"', '"founding engineer"', '"we\'re hiring"')
+_HREF_RX = re.compile(r'href="([^"]+)"', re.I)
+
+
+def _hn_links(html: str | None) -> list[str]:
+    import html as _html
+
+    return [_html.unescape(u) for u in _HREF_RX.findall(html or "")]
+
+
+def thread_posts(item: dict) -> list:
+    """A whole thread (Algolia /items/<id>) → one social.Post per live top-level comment."""
+    from jobhunter.social import Post
+
+    out = []
+    for c in item.get("children") or []:
+        if not isinstance(c, dict) or not c.get("author") or not c.get("text"):
+            continue
+        text = html_to_text(c["text"], limit=5000).strip()
+        when = parse_ts(c.get("created_at")) or parse_ts(c.get("created_at_i"))
+        if not text or when is None:
+            continue
+        out.append(Post(platform="hn", uri=HN_ITEM_URL.format(id=c["id"]), text=text, posted_at=when,
+                        author_handle=c.get("author"), links=_hn_links(c["text"]), lang=None, intent=True))
+    return out
+
+
+def search_posts(hits: list[dict]) -> list:
+    """Algolia search hits (stories and comments) → social.Post."""
+    from jobhunter.social import Post
+
+    out = []
+    for h in hits or []:
+        raw = h.get("comment_text") or h.get("story_text") or ""
+        title = h.get("title") or ""
+        text = html_to_text(f"{title}\n{raw}" if title else raw, limit=5000).strip()
+        when = parse_ts(h.get("created_at")) or parse_ts(h.get("created_at_i"))
+        if not text or when is None or not h.get("objectID"):
+            continue
+        links = _hn_links(raw) + ([h["url"]] if h.get("url") else [])
+        out.append(Post(platform="hn", uri=HN_ITEM_URL.format(id=h["objectID"]), text=text, posted_at=when,
+                        author_handle=h.get("author"), links=links))
+    return out
+
+
+def _due(value: str | None, hours: float, now: datetime) -> bool:
+    if not value:
+        return True
+    try:
+        return now - datetime.fromisoformat(value) >= timedelta(hours=hours)
+    except ValueError:
+        return True
+
+
+async def social_fetch(http: httpx.AsyncClient, state: dict, now: datetime) -> tuple[list, dict]:
+    """(posts, info). Reads the thread when it is young and due, and the daily searches when due. `state`
+    (settings social:hn:*) is updated in place. Network call: 1 + 1 + 3 requests at most."""
+    posts, info = [], {"thread": None, "thread_comments": 0, "search_hits": 0}
+    found = await get_json(http, f"{ALGOLIA}/search_by_date", params={"tags": "story,author_whoishiring",
+                                                                      "hitsPerPage": 5})
+    hit = next((h for h in (found or {}).get("hits") or [] if "who is hiring" in (h.get("title") or "").lower()), None)
+    if hit:
+        posted = parse_ts(hit.get("created_at")) or now
+        info["thread"] = hit.get("title")
+        young = now - posted.replace(tzinfo=None) <= timedelta(days=THREAD_DAYS)
+        first = state.get("social:hn:thread_id") != hit["objectID"]
+        if first or (young and _due(state.get("social:hn:thread_at"), THREAD_EVERY_H, now)):
+            item = await get_json(http, f"{ALGOLIA}/items/{hit['objectID']}")
+            if isinstance(item, dict):
+                tp = thread_posts(item)
+                info["thread_comments"] = len(tp)
+                posts += tp
+                state["social:hn:thread_id"] = hit["objectID"]
+                state["social:hn:thread_at"] = now.isoformat(timespec="seconds")
+    if _due(state.get("social:hn:search_at"), SEARCH_EVERY_H, now):
+        since = int((now - timedelta(days=1)).replace(tzinfo=timezone.utc).timestamp())
+        for q in DAILY_QUERIES:
+            data = await get_json(http, f"{ALGOLIA}/search_by_date", params={
+                "query": q, "tags": "(story,comment)", "numericFilters": f"created_at_i>{since}", "hitsPerPage": 100})
+            hits = (data or {}).get("hits") or []
+            info["search_hits"] += len(hits)
+            posts += search_posts(hits)
+        state["social:hn:search_at"] = now.isoformat(timespec="seconds")
+    return posts, info
+
+
+def run_social() -> dict:
+    """schedule job social.hn (every 6 h): the thread while it is young, the daily searches once a day."""
+    import asyncio
+
+    from sqlmodel import select
+
+    from jobhunter import social
+    from jobhunter.db import Setting, get_session, init_db, set_setting
+    from jobhunter.scrapers.base import make_client
+
+    init_db()
+    now = datetime.utcnow()
+    with get_session() as s:
+        state = {r.key: r.value for r in s.exec(select(Setting).where(Setting.key.like("social:hn:%"))).all()}
+
+    async def go():
+        async with make_client() as http:
+            return await social_fetch(http, state, now)
+
+    posts, info = asyncio.run(go())
+    n = social.ingest("hn", posts)
+    with get_session() as s:
+        for k, v in state.items():
+            set_setting(s, k, str(v))
+    return {**info, **n.as_dict(), "fetched": n.seen, "new": n.stored}
