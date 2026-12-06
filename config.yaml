@@ -1270,6 +1270,14 @@ sources:
     remotive_daily_hours: 22
     workable_pages: 3
     workable_max_age_days: 30
+  # P3: SEC Form D (scrapers/sec_formd.py, schedule job funding.formd — enabled: false). SEC asks every client
+  # to name itself with a contact email; the job refuses to run until user_agent carries one.
+  sec_formd:
+    user_agent: ""                 # [TEJMUL FILLS IN] e.g. "ZoNuLy/1.0 you@example.com" — a monitored address
+    industries: [Computers, Other Technology, Telecommunications]
+    min_usd_m: 0.5
+    max_filings: 600
+    days: 1
   # P3 switch-offs, written out so nobody turns them on by accident. JobSpy, Getro and Jooble have no code
   # in ZoNuLy at all; SmartRecruiters is disabled_ats below; Agent Reach's LinkedIn route is agent_reach above.
   jobspy: false

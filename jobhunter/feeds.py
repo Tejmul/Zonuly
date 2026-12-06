@@ -5,6 +5,8 @@
   (launchd fires the job every 2 h, so on those days the thread is read every 2 h, not hourly). Every source
   is still switched by ``sources.<name>`` and writes its own scrape_run row through ``pipeline.persist``.
 * ``funding.rss`` (hourly at :25, 5 min): the funding-news feeds → admission, with amount and date.
+* ``funding.formd`` (daily 06:00, 15 min): SEC Form D technology raises (scrapers/sec_formd.py) → admission.
+  Switched off until Tejmul puts a contact email in ``sources.sec_formd.user_agent``.
 
 ``poll.warm`` no longer reads the fast feeds once this job is on (``tick.board_refresh`` drops them), and the
 tick drops its ``funding_rss`` step once ``funding.rss`` is on, so nothing is read twice.
@@ -69,3 +71,13 @@ def run_funding() -> dict:
     from jobhunter import harvest
 
     return harvest.admit_funding_rss().as_dict()
+
+
+def run_formd() -> dict:
+    """schedule job funding.formd (daily 06:00 IST; off until sources.sec_formd.user_agent has an email)."""
+    from jobhunter import harvest
+    from jobhunter.scrapers import sec_formd
+
+    if not sec_formd.user_agent():
+        return {"skipped": "sources.sec_formd.user_agent has no contact email (SEC fair access)"}
+    return harvest.admit_formd(days=int(((CONFIG.get("sources") or {}).get("sec_formd") or {}).get("days", 1))).as_dict()

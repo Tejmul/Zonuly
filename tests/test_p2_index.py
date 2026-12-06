@@ -217,3 +217,37 @@ def test_feeds_are_schedule_runners():
     from jobhunter import schedule
     assert schedule.RUNNERS["feeds.fast"] == "jobhunter.feeds:run_fast"
     assert schedule.RUNNERS["funding.rss"] == "jobhunter.feeds:run_funding"
+
+
+# ------------------------------------------------------------------ P3 SEC Form D (fixtures saved live 2026-12-06)
+
+import json as _json  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+from jobhunter.scrapers import sec_formd  # noqa: E402
+
+_FX = _Path(__file__).parent / "fixtures"
+
+
+def test_formd_search_hits_and_doc_parse():
+    rows = sec_formd.hits(_json.loads((_FX / "sec_formd_search.json").read_text()))
+    assert rows[0]["adsh"] == "0002168683-26-000001" and rows[0]["cik"] == "2168683"
+    assert rows[0]["name"] == "BigRiver Systems, Inc."
+    doc = sec_formd.parse_doc((_FX / "sec_formd_primary_doc.xml").read_text())
+    assert doc["name"] == "BigRiver Systems, Inc." and doc["amount_usd_m"] == 2.0
+    assert doc["first_sale"] == "2026-11-19" and doc["industry"] == "Other Health Care" and not doc["amendment"]
+    assert not sec_formd.keep(doc)                                  # health care is not technology
+    assert sec_formd.keep({**doc, "industry": "Other Technology"})
+    assert not sec_formd.keep({**doc, "industry": "Computers", "amendment": True})
+    assert not sec_formd.keep({**doc, "industry": "Computers", "amount_usd_m": 0.1})
+    assert sec_formd.parse_doc("not xml") is None
+
+
+def test_formd_refuses_without_a_contact_email(monkeypatch):
+    monkeypatch.setitem(sec_formd._OPTS, "user_agent", "ZoNuLy/1.0")
+    assert sec_formd.user_agent() is None
+    assert "contact email" in feeds.run_formd()["skipped"]
+    monkeypatch.setitem(sec_formd._OPTS, "user_agent", "ZoNuLy/1.0 ops@example.com")
+    assert sec_formd.user_agent() == "ZoNuLy/1.0 ops@example.com"
+    from jobhunter import schedule
+    assert schedule.RUNNERS["funding.formd"] == "jobhunter.feeds:run_formd"
