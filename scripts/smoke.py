@@ -74,7 +74,9 @@ def run(url: str | None, db: Path | None, dashboard: str | None) -> list[str]:
         """GET a path and return its JSON, recording a failure when the status is not 200."""
         r = c.get(path)
         if r.status_code != 200:
-            fails.append(f"GET {path} -> HTTP {r.status_code}")
+            # the body says why (2026-12-06: /api/upskill answered a bare 500 on Catalyst, whose logs CI
+            # cannot read) — an error detail, never data: the route refused or failed
+            fails.append(f"GET {path} -> HTTP {r.status_code} {r.text[:240]!r}")
             return None
         return r.json()
 
