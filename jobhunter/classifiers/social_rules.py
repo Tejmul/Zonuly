@@ -107,8 +107,10 @@ class Kept:
     ats_link: bool = False
 
 
-def prefilter(text: str, links: list[str] | None = None, lang: str | None = None) -> Kept:
-    """Step 1: is this post worth storing at all? Cheap — no network, no model."""
+def prefilter(text: str, links: list[str] | None = None, lang: str | None = None, *, intent: bool = False) -> Kept:
+    """Step 1: is this post worth storing at all? Cheap — no network, no model. `intent` is set by a source
+    whose context already says "hiring" (a top-level comment in HN's "Who is hiring?" thread): the intent
+    phrase is then not required; every drop rule still applies."""
     from jobhunter.research.company_resolver import ats_of
 
     t = text or ""
@@ -131,7 +133,7 @@ def prefilter(text: str, links: list[str] | None = None, lang: str | None = None
         return Kept(False, "crypto shilling")
     if OTHER_SENSE.search(t) and not ats:
         return Kept(False, "'hiring' in another sense")
-    if not INTENT.search(t):
+    if not intent and not INTENT.search(t):
         return Kept(False, "no hiring / funding / launch intent")
     jobs_link = ats or any(JOBS_LINK.search(u) for u in links)
     if not (ROLE.search(t) or jobs_link):
@@ -149,14 +151,29 @@ class Reading:
     seniority: str | None = None
 
 
-def classify(text: str, links: list[str] | None = None) -> Reading:
-    """The rules-only reading of a kept post."""
+_IS_HIRING = re.compile(r"^\s*(?:\W{0,3})([A-Z][\w&.'’ -]{1,40}?)\s+(?:is|are)\s+hiring\b")
+_HN_HEADER = re.compile(r"^\s*([A-Z0-9][\w&.'’ -]{1,40}?)\s*(?:\(|\||—|–| - )")
+
+
+def company_from_text(text: str, *, hn: bool = False) -> str | None:
+    """"Acme is hiring …" → Acme; an HN "Who is hiring?" header "Acme | Role | Remote" → Acme."""
+    m = _IS_HIRING.search(text or "")
+    if not m and hn:
+        m = _HN_HEADER.search(text or "")
+    name = m.group(1).strip(" -–—|") if m else None
+    if not name or name.lower() in ("we", "i", "she", "he", "they", "who", "everyone", "nobody", "my team", "our team"):
+        return None
+    return name
+
+
+def classify(text: str, links: list[str] | None = None, *, intent: bool = False) -> Reading:
+    """The rules-only reading of a kept post (`intent`: the context already says hiring)."""
     from jobhunter.research.company_resolver import ats_of
 
     t = text or ""
     links = links or []
     r = Reading()
-    hiring = bool(re.search(r"hir(?:e|ing)|join (?:us|our|the team)|open roles?|founding engineer|first engineer|"
+    hiring = intent or bool(re.search(r"hir(?:e|ing)|join (?:us|our|the team)|open roles?|founding engineer|first engineer|"
                             r"looking for|dms? (?:me|open)|send me your|growing (?:our|the) team|#(?:get)?fedihire", t, re.I))
     r.funding = bool(FUNDING.search(t))
     if hiring:
@@ -215,4 +232,5 @@ def confidence(text: str, *, ats_link: bool, domain: bool, bio: str | None = Non
     return round(max(0.0, min(1.0, score)), 2), why
 
 
-__all__ = ["prefilter", "classify", "confidence", "Kept", "Reading", "MIN_CONFIDENCE", "english"]
+__all__ = ["prefilter", "classify", "confidence", "company_from_text", "Kept", "Reading", "MIN_CONFIDENCE",
+           "english"]
