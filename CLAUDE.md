@@ -164,25 +164,26 @@ for the visual.
   (`runs.use_session`, conftest guard). The Reacher check is off in the tick (`tick.prove_addresses: false`,
   port 25 blocked here).
 - **LinkedIn is for finding people, not jobs** (2026-12-06: *"linkedin should be mainly used to scrap referals you
-  can easily find people once you have name of the company"*). Once a company is known, the people step searches
-  public LinkedIn profiles (`"Company" engineer site:linkedin.com/in`) through the keyless web search and reads the
-  name and role from the result — never a login, never the profile page. Since 2026-12-06 the first keyless engine
-  is Yahoo's public results page (`research/web._yahoo_search`): Jina's DDG route was 403, Startpage empty and the
-  Exa MCP rate-limited, and LinkedIn people had fallen from ~100–200 a day to 0–1. Yahoo is paced 12 s for the whole
-  machine and kept for these profile searches. LinkedIn job posts come in through Agent Reach's public route
-  (`sources.agent_reach`, on again 2026-12-06 evening on his word); the india_jobs guest search stays off.
+  can easily find people once you have name of the company"*). **Since 2026-12-07 (P10.2,
+  `system docs/P10-PEOPLE-BRIEF-2026-12.md`) no web search engine is asked a `site:linkedin.com/in` people query**
+  — Yahoo, DuckDuckGo / Startpage via Jina, Bing, Mojeek, Brave, the keyless Exa MCP, Agent Reach web search:
+  their 403 / 429 since 12-04 are their terms being enforced. `research.people_search_engines: false`; `web.search`
+  refuses such a query ("disabled by policy"), `doctor` warns if it is turned on, the Scrapers page lists the engines
+  grey. People come from ATS postings, GitHub's API, team / about pages, personal sites, YC, HF, Bluesky bios,
+  OpenAlex, Form D, HN (P10.4), and from his own LinkedIn searches pasted in by hand (P10.8 — no cookies, no
+  automation). LinkedIn job posts come in through Agent Reach's public route (`sources.agent_reach`); the
+  india_jobs guest search stays off.
 - **No DSA cap** (2026-11-02: *"remove the cap of dsa we are in need of companies now"*). A DSA-heavy
   interview loop no longer parks a company (`decide.dsa.park: false`) and no longer drops it from the
   mixer (`mixer.max_dsa: 1.0`). DSA still lowers the `loop` probability, so those companies rank lower —
   they are simply never taken off the board. Pay is the bar; DSA is not.
-- **X: the logged-in read-only session, free and capped** (2026-12-06 evening, Tejmul: *"use cooking for x which i
-  would feel better"*, no paid plan — this reverses social brief P9.1 from the same morning). `research/x_search.py`
-  searches with the cookies X_AUTH_TOKEN + X_CT0 in .env (research.x_session_enabled), read-only, 10 searches a day,
-  30 s apart; the schedule job `social.x` (`scrapers/social/x_session.py`) takes 3 a run twice a day and leaves 4 for
-  harvest and handles. A logged-out or restricted session stops it, never retried with another account. The paid
-  official API adapter stays off (checkpoint A). No Nitter, XCancel, RSSHub X routes, viewer sites or scraping
-  resellers. **A social post is a lead, never a job** (`jobhunter/social.py`, table `social_signal`): it can admit a
-  company and heat its board; only a polled, classified role reaches Today's 10 or the CSV.
+- **X: no logged-in session, no paid API** (2026-12-07, P10 §13.1, his answer "Off now" — this reverses the
+  2026-12-06 evening *"use cooking for x"*). `research.x_session_enabled: false`, schedule job `social.x` disabled and
+  unloaded; the cookies X_AUTH_TOKEN + X_CT0 stay in .env, unused. The official API adapter stays off (no bearer
+  token; checkpoint A). X leads come from the manual helper (P10.9.2: a daily file of search links, a paste form).
+  No Nitter, XCancel, RSSHub X routes, viewer sites or scraping resellers. **A social post is a lead, never a job**
+  (`jobhunter/social.py`, table `social_signal`): it can admit a company and heat its board; only a polled,
+  classified role reaches Today's 10 or the CSV.
 - Layering: `db/llm/normalize` ← `scrapers/contacts/outreach` ← `pipeline/matcher/kg` ← `api` ← `dashboard`.
   Nothing imports upward.
 - The machine has 8 GB RAM and no model runtime. Until step 1 of v3 lands, `llm.py` still contains the old

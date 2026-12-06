@@ -174,6 +174,8 @@ def _search(name: str, query: str, max_people: int, domain: str | None = None) -
     read through Jina first, then the hosted Exa MCP — never a metered backend."""
     from jobhunter.research import web
 
+    if not web.PEOPLE_ENGINES:
+        return [], "policy", web.POLICY_ERROR
     if web.search_down():
         return [], "keyless", "search rate-limited: every keyless backend is cooling down"
     res = web.search(query, limit=max(max_people, 10), only=web.KEYLESS)

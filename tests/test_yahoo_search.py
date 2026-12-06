@@ -99,6 +99,7 @@ def test_the_pace_file_spaces_processes(monkeypatch, fresh, tmp_path):
 
 
 def test_yahoo_is_kept_for_linkedin_profile_searches(monkeypatch, fresh):
+    monkeypatch.setattr(web, "PEOPLE_ENGINES", True)          # P10.2: off by default; the routing still holds
     asked = []
     monkeypatch.setattr(web, "_yahoo_search", lambda q, l, t: asked.append(q) or [])
     monkeypatch.setattr(web, "_jina_ddg_search", lambda q, l, t: [])

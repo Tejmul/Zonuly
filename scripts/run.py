@@ -300,6 +300,15 @@ def doctor() -> None:
         mark = "OK  " if ok else "MISS"
         typer.echo(f"[{mark}] {name}" + ("" if ok else f"  ->  {hint}"))
 
+    # P10.2 (2026-12-07): search-engine LinkedIn people discovery stays off; warn if someone turns it on
+    from jobhunter.research import web as _web
+
+    if _web.PEOPLE_ENGINES:
+        typer.echo("[WARN] research.people_search_engines is TRUE — site:linkedin.com/in people queries go to web "
+                   "search engines again (P10.2 switched this off: the engines' terms forbid it)")
+    else:
+        typer.echo("[OK  ] Search-engine people discovery off (P10.2) — people come from ATS, GitHub, team pages")
+
     # 2026-12-06 evening (Tejmul): the logged-in X search is back — report the session, never fail on it
     from jobhunter.research import x_search
 
@@ -308,7 +317,7 @@ def doctor() -> None:
         b = x_search.budget()
         typer.echo(f"[OK  ] X session on (read-only search, {b['used']}/{b['cap']} today)")
     elif x_cookies:
-        typer.echo("[MISS] X cookies set but research.x_session_enabled is false  ->  X search stays off")
+        typer.echo("[OFF ] X cookie search off (P10 §13.1, 2026-12-07) — cookies kept in .env, unused")
     else:
         typer.echo("[MISS] No X session cookies  ->  X_AUTH_TOKEN + X_CT0 in .env (a throwaway account)")
 

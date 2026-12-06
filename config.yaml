@@ -1268,7 +1268,7 @@ schedule:
     social.mastodon: {label: com.zonuly.social.mastodon, command: [schedule, run, social.mastodon], every_minutes: 45, minute: 22, budget_seconds: 600, lock: data/social-mastodon.lock, enabled: true}
     social.hn:       {label: com.zonuly.social.hn, command: [schedule, run, social.hn], every_hours: 6, minute: 40, budget_seconds: 900, lock: data/social-hn.lock, enabled: true}
     social.classify: {label: com.zonuly.social.classify, command: [schedule, run, social.classify], minutes: [50, 20], budget_seconds: 1200, lock: data/social-classify.lock, enabled: true}
-    social.x:        {label: com.zonuly.social.x, command: [schedule, run, social.x], every_hours: 12, start_hour: 9, minute: 10, budget_seconds: 900, lock: data/social-x.lock, enabled: true}   # logged-in read-only X search (free, capped)
+    social.x:        {label: com.zonuly.social.x, command: [schedule, run, social.x], every_hours: 12, start_hour: 9, minute: 10, budget_seconds: 900, lock: data/social-x.lock, enabled: false}   # logged-in X search — off 2026-12-07 (P10 §13.1)
     social.x_api:    {label: com.zonuly.social.x_api, command: [schedule, run, social.x_api], every_hours: 12, start_hour: 8, minute: 0, budget_seconds: 600, lock: data/social-x.lock, enabled: false}   # checkpoint A: paid
 # 2026-12-06 (WP2): dead-man's-switch pings (jobhunter/heartbeat.py, Healthchecks). Off until a check
 # URL is set — preferably in .env as ZONULY_HC_TICK_FREE etc., or here under urls (tick.free: https://hc-ping.com/…).
@@ -1415,10 +1415,15 @@ api:
   - http://127.0.0.1:3000
 research:
   paid_backends: false        # 2026-12-06 (master brief checkpoint A): keyed Exa API + scrape.do never called; true only with Tejmul's OK
-  # 2026-12-06 evening, Tejmul: "use cooking for x which i would feel better" — the logged-in X search is back
-  # (it was removed that morning by social brief P9.1). Cookies X_AUTH_TOKEN + X_CT0 in .env; read-only, search
-  # only, x_daily_searches a day, x_min_gap_seconds apart. A suspension stops it; it is never retried with a new account.
-  x_session_enabled: true
+  # 2026-12-06 evening, Tejmul: "use cooking for x which i would feel better" — the logged-in X search came back.
+  # 2026-12-07 (P10 brief §13.1, his answer "Off now"): OFF again. The cookies stay in .env, unused. X leads come
+  # from the manual helper (P10.9.2); the official API stays off (no bearer token, checkpoint A).
+  x_session_enabled: false
+  # 2026-12-07 (P10.2): search-engine people discovery is OFF — Yahoo, DuckDuckGo / Startpage via Jina, Bing,
+  # Mojeek, Brave, the keyless Exa MCP and Agent Reach web search are never asked a site:linkedin.com/in people
+  # query (the engines' 403 / 429 since 12-04 are their terms being enforced). The code stays; `doctor` warns and
+  # the Scrapers page lists them "disabled by policy" while this is false. People come from the P10.4 sources.
+  people_search_engines: false
   # The `gh` CLI is signed in as the user's own GitHub account. Scrapers do not borrow it:
   # GitHub mining uses only GITHUB_TOKEN in .env — make that a token of a separate account.
   use_personal_github_login: false

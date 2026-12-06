@@ -1192,7 +1192,9 @@ def refer_company(cid: int, *, search_ok: bool = True) -> dict:
     # 3. public LinkedIn through keyless search — the headline must name the company now
     keyless_skipped = False
     if ready_now() < TARGET:
-        if not search_ok or web.search_down():
+        if not web.PEOPLE_ENGINES:
+            out["skipped"].append("keyless linkedin: disabled by policy (P10.2)")
+        elif not search_ok or web.search_down():
             keyless_skipped = True
         elif keyless_tripped():
             out["skipped"].append("keyless linkedin: no results from any engine in this run")
