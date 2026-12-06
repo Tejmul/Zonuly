@@ -229,6 +229,10 @@ def _normalise(item: dict) -> dict:
 def company_employees(company_url: str, *, max_items: int = 50, mode: str = "short",
                       job_titles: list[str] | None = None, locations: list[str] | None = None) -> dict:
     """{people: [...], cost_usd, cached} or {error}. Never raises."""
+    from jobhunter.research.backends import paid_allowed
+
+    if not paid_allowed():
+        return {"error": "paid calls are off (research.paid_backends: false — checkpoint A, budget $0)"}
     if not token():
         return {"error": "APIFY_TOKEN not set — add it to .env (an Apify account token, never LinkedIn)"}
     label, per = MODES.get(mode, MODES["short"])
@@ -275,6 +279,10 @@ def run_actor(actor_id: str, inp: dict, *, per_item: float, start_fee: float, ma
     or {error}. Never raises. The estimate (max_items × per_item + start_fee) is checked BEFORE the
     run against today's cap (and `cap_usd`, a caller's own share of it, when given); the actual cost
     is booked after. Same input inside the cache window → the cached items, free."""
+    from jobhunter.research.backends import paid_allowed
+
+    if not paid_allowed():
+        return {"error": "paid calls are off (research.paid_backends: false — checkpoint A, budget $0)"}
     if not token():
         return {"error": "APIFY_TOKEN not set — add it to .env"}
     key = hashlib.sha1(json.dumps({"actor": actor_id, **inp}, sort_keys=True).encode()).hexdigest()

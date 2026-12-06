@@ -133,6 +133,8 @@ def _scrapedo_spend() -> None:
 # ZONULY ▸ scraping · budget · cost ▸ enrichment · web research layer ▸ web._read_scrapedo(): Fetch through scrape.do and reduce to text. Budget-checked before the call.
 def _read_scrapedo(url: str, timeout: int, *, render: bool = False) -> tuple[str | None, str | None]:
     """Fetch through scrape.do and reduce to text. Budget-checked before the call."""
+    if not backends.paid_allowed():
+        return None, None
     tok = _scrapedo_token()
     if not tok:
         return None, None
@@ -169,6 +171,8 @@ def _read_scrapedo(url: str, timeout: int, *, render: bool = False) -> tuple[str
 # ZONULY ▸ scraping · pay · salary ▸ enrichment · web research layer ▸ web.fetch_html_scrapedo(): Raw HTML through scrape.do (for parsers that need the markup, e.g. levels.fyi).
 def fetch_html_scrapedo(url: str, *, render: bool = False, timeout: int = 45) -> str | None:
     """Raw HTML through scrape.do (for parsers that need the markup, e.g. levels.fyi)."""
+    if not backends.paid_allowed():
+        return None
     tok = _scrapedo_token()
     if not tok:
         return None
@@ -748,6 +752,8 @@ def _exa_api_search(
 ) -> list[SearchResult]:
     """Web search through the paid Exa API, inside the daily cap (network call, spends Exa credit).
     Optional category, recency window and domain filter; returns [] on any error."""
+    if not backends.paid_allowed():
+        return []          # checkpoint A (2026-12-06): no paid call without Tejmul's OK
     key = backends.secret("EXA_API_KEY")
     if not key:
         return []

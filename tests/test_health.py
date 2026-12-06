@@ -136,7 +136,7 @@ def test_evaluate_puts_the_broken_first_with_what_to_do(engine):
     gh = v["sources"][1]
     assert gh["status"] == "green" and gh["unique_companies_7d"] == 1 and gh["runs_7d"] == 7
     assert next(c for c in v["pipeline"] if c["key"] == "new_companies")["status"] == "green"
-    assert next(c for c in v["pipeline"] if c["key"] == "apply_list")["status"] == "grey"   # WP6 not built
+    assert next(c for c in v["pipeline"] if c["key"] == "apply_list")["status"] == "amber"  # P6 built: list empty
 
 
 def test_no_new_company_in_a_day_is_red(engine):

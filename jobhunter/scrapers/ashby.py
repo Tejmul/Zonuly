@@ -41,14 +41,15 @@ def _salary(job: dict) -> str | None:
 
 
 # ZONULY ▸ ashby scraping · scraping ▸ scraping · data ingestion ▸ ashby.fetch_board(): Scrape one company's Ashby job board via its public posting API into RawJob rows.
-async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | None = None) -> list[RawJob]:
-    """Scrape one company's Ashby job board via its public posting API into RawJob rows."""
-    data = await get_json(http, API.format(slug=slug))
-    if not isinstance(data, dict):
-        return []
+def parse_board(data, slug: str, company_name: str | None = None) -> list[RawJob] | None:
+    """An Ashby board's JSON as RawJobs; None when the answer is not an Ashby board."""
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+        return None
     name = company_name or slug
     out: list[RawJob] = []
     for j in data.get("jobs") or []:
+        if j.get("isListed") is False:          # P3: an unlisted posting is not an opening
+            continue
         url = j.get("jobUrl") or j.get("applyUrl")
         title = j.get("title")
         if not url or not title:
@@ -73,7 +74,14 @@ async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | No
                 ats_slug=slug,
             )
         )
+        out[-1].extra["ats_id"] = str(j.get("id") or "")
+        out[-1].extra["posted_at_source"] = "board" if j.get("publishedAt") else "first_seen"
     return out
+
+
+async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | None = None) -> list[RawJob]:
+    """Scrape one company's Ashby job board via its public posting API into RawJob rows."""
+    return parse_board(await get_json(http, API.format(slug=slug)), slug, company_name) or []
 
 
 # ZONULY ▸ ashby scraping · scraping ▸ scraping · data ingestion ▸ ashby.fetch(): Scrape every company that has an Ashby board slug, concurrently; returns all jobs found.

@@ -253,6 +253,10 @@ class Company(SQLModel, table=True):
     size_band: Optional[str] = None           # LinkedIn's "51-200 employees"
     linkedin_jobs: Optional[int] = None       # postings on the guest job search for the company (second signal)
     linkedin_checked_at: Optional[datetime] = None
+    # P7 (2026-12-06): the pay-first score (company_score.py) and its parts as JSON
+    company_score: Optional[float] = Field(default=None, index=True)
+    score_breakdown: Optional[str] = None
+    score_version: Optional[str] = None
     # JSON {part: reason} — why a part is still missing after the pass looked everywhere
     fill_state: Optional[str] = None
     filled_at: Optional[datetime] = Field(default=None, index=True)
@@ -328,6 +332,29 @@ class Job(SQLModel, table=True):
     # 2026-12-06 (master brief P0.2): a role that fails the software + fresher gate keeps only a hash of
     # its description (sha1, first 16 hex) — not ingested; nothing already stored is removed.
     description_hash: Optional[str] = None
+    # ---- freshness (2026-12-06, master brief P1): is the role still open? board_id = the ATS board it
+    # was last seen on (ats_board). last_seen_at = the last complete snapshot that listed it.
+    # missing_count = consecutive complete snapshots without it; 2 → closed_at + close_reason. A miss is
+    # never counted on a 429, 5xx, timeout, partial read or 304. posted_at_source: board | text | first_seen.
+    board_id: Optional[int] = Field(default=None, index=True)
+    last_seen_at: Optional[datetime] = None
+    missing_count: Optional[int] = None
+    closed_at: Optional[datetime] = None
+    close_reason: Optional[str] = None
+    posted_at_source: Optional[str] = None
+    # P4 (2026-12-06): truncated (a list page cut it: "…") | placeholder ("Multiple Engineering Positions").
+    # Such a row is kept (it is still hiring evidence) but never offered as a role in a CSV or Today's 10.
+    title_issue: Optional[str] = None
+    # P7 (2026-12-06): who it can hire (remote_policy.py), pay in USD (pay.py), and the role's score
+    # (company_score.apply_score). Recomputed by company_score.refresh().
+    remote_policy: Optional[str] = Field(default=None, index=True)
+    remote_policy_score: Optional[float] = None
+    remote_policy_why: Optional[str] = None
+    pay_min_usd: Optional[float] = None
+    pay_max_usd: Optional[float] = None
+    pay_source: Optional[str] = None
+    pay_upside: Optional[bool] = None
+    apply_score: Optional[float] = Field(default=None, index=True)
 
 
 # ZONULY ▸ people search · referrers ▸ storage · database models and write guards ▸ class db.Contact
@@ -639,6 +666,9 @@ class CsvBatch(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow, index=True)
     done_at: Optional[datetime] = Field(default=None, index=True)
     count: int = 0                              # leads written (test rows are not leads)
+    # P5 (2026-12-06): cold | applied, and the file it wrote (data/csv_generated/ZoNuLy-<kind>-<date>-<rows>.csv)
+    kind: Optional[str] = Field(default=None, index=True)
+    path: Optional[str] = None
 
 
 # ZONULY ▸ people search · referrers · csv export ▸ storage · database models and write guards ▸ class db.CsvBatchContact: Which leads went out in which batch.
@@ -648,6 +678,13 @@ class CsvBatchContact(SQLModel, table=True):
     __tablename__ = "csv_batch_contact"
     batch_n: int = Field(foreign_key="csv_batch.n", primary_key=True)
     contact_id: int = Field(foreign_key="contact.id", primary_key=True)
+    # P5: what the row carried, so the send results can be matched back and split verified / found
+    company_id: Optional[int] = None
+    job_id: Optional[int] = None
+    email: Optional[str] = None
+    email_status: Optional[str] = None           # verified | found
+    result: Optional[str] = None                 # sent | bounced | failed (import_send_results.py)
+    result_at: Optional[datetime] = None
 
 
 # ZONULY ▸ replies · follow-up ▸ storage · database models and write guards ▸ class db.Reply
@@ -819,6 +856,83 @@ class ScrapeRun(SQLModel, table=True):
     error_sample: Optional[str] = None
     tick_id: Optional[str] = Field(default=None, index=True)
     detail: Optional[str] = None        # JSON: a CSV's path, why it was skipped, the step's summary (cut)
+
+
+class AtsBoard(SQLModel, table=True):
+    """One company's board on one hosted ATS (2026-12-06, master brief P1) — what the freshness poll
+    reads. A company can have more than one. status: live (answered with a complete snapshot) | dead
+    (never answered) | moved (it answered before, now 404s or redirects to the vendor: the company left
+    that ATS — rediscovery is queued, its jobs close only after two failed rediscoveries) | unknown.
+    tier: hot (every 3 h) | warm (daily) | cold (weekly), recomputed after every poll (poller.tier_for).
+    id_set_hash: sha1 of the sorted posting URLs — an unchanged list is a one-UPDATE poll."""
+
+    __tablename__ = "ats_board"
+    __table_args__ = (Index("ux_ats_board_ats_slug", "ats", "slug", unique=True),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    company_id: Optional[int] = Field(default=None, index=True)
+    ats: str = Field(index=True)
+    slug: str
+    host: Optional[str] = None
+    status: str = Field(default="unknown", index=True)
+    discovered_via: Optional[str] = None
+    first_seen_at: datetime = Field(default_factory=utcnow)
+    last_polled_at: Optional[datetime] = None
+    last_ok_at: Optional[datetime] = None
+    last_error_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+    last_http_status: Optional[int] = None
+    consecutive_misses: int = 0                    # consecutive failed polls (errors / 404s), not job misses
+    rediscover_attempts: int = 0
+    moved_at: Optional[datetime] = None
+    tier: str = Field(default="warm", index=True)
+    next_poll_at: Optional[datetime] = Field(default=None, index=True)
+    etag: Optional[str] = None
+    last_modified: Optional[str] = None
+    etag_supported: Optional[bool] = None
+    id_set_hash: Optional[str] = None
+    job_count: Optional[int] = None
+    eng_job_count: Optional[int] = None
+    fresher_job_count: Optional[int] = None
+    poll_seconds: Optional[float] = None
+
+
+class Application(SQLModel, table=True):
+    """One role on Today's 10 and what Tejmul did with it (2026-12-06, master brief P6).
+    status: suggested | applied | skipped | not_eligible | referral_requested | replied | interview | offer |
+    rejected | closed. A suggestion he does not act on rolls off after 3 days (status closed, notes say
+    so). Applied queues the company's free people search (people_queued_at → people_done_at); the next
+    `applied` CSV asks those people for a referral with this role's URL. Every change is an
+    ApplicationEvent row — never an update without one."""
+
+    __tablename__ = "application"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    job_id: int = Field(index=True, unique=True)
+    company_id: Optional[int] = Field(default=None, index=True)
+    status: str = Field(default="suggested", index=True)
+    apply_url: Optional[str] = None
+    apply_url_status: Optional[int] = None          # the morning link check's HTTP status
+    rank: Optional[int] = None                      # place on that day's list, 1..10
+    day: Optional[str] = Field(default=None, index=True)   # YYYY-MM-DD (IST) of the list it was on
+    reason: Optional[str] = None                    # the one-line why
+    suggested_at: datetime = Field(default_factory=utcnow)
+    applied_at: Optional[datetime] = None
+    status_at: Optional[datetime] = None
+    people_queued_at: Optional[datetime] = Field(default=None, index=True)
+    people_done_at: Optional[datetime] = None
+    notes: Optional[str] = None
+
+
+class ApplicationEvent(SQLModel, table=True):
+    """The history of one Application: every status change, who made it, when."""
+
+    __tablename__ = "application_event"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    application_id: int = Field(index=True)
+    at: datetime = Field(default_factory=utcnow)
+    status_from: Optional[str] = None
+    status_to: str
+    by: str = "system"                              # system | tejmul | import
+    note: Optional[str] = None
 
 
 # ZONULY ▸ email sending ▸ storage · database models and write guards ▸ class db.Setting: Small key/value store for runtime state the config file shouldn't own (send counters, cursors).
@@ -1116,16 +1230,44 @@ def _classify_fresher(session, _flush_context, _instances) -> None:
         if obj.title and obj not in session.new and sa_inspect(obj).attrs.title.history.has_changes() \
                 or obj in session.new:
             obj.title = guardrails.strip_html(obj.title) or obj.title
+            _clean_job_title(obj)
         if obj not in session.new:
             st = sa_inspect(obj)
             if not (st.attrs.title.history.has_changes() or st.attrs.description.history.has_changes()
                     or obj.fresher is None):
                 continue
-        v = fresher.classify(obj.title, obj.description)
+        hint = norm_title_hint(obj)
+        v = fresher.classify(obj.title, (obj.description or "") + (f"\nExperience: {hint}" if hint else ""))
+        if v.status == fresher.UNKNOWN and obj.fresher and obj.description is None and obj.description_hash:
+            continue    # P4: the text was read once and dropped (P0.2) — its verdict stands
         obj.fresher = v.status
         obj.fresher_why = (v.why + (f" — “{v.quote}”" if v.quote and v.quote != obj.title else ""))[:400]
         if obj in session.new:
             _gate_description(obj, fresher)     # new rows only: a stored description is never removed
+
+
+def norm_title_hint(job: "Job") -> str | None:
+    """The experience text a title carried after its date ("… 43 days ago 5+ years"), kept by
+    _clean_job_title for the fresher verdict (P4)."""
+    return getattr(job, "_exp_hint", None)
+
+
+def _clean_job_title(job: "Job") -> None:
+    """P4 (2026-12-06), for every writer: the cleaned title, the issue flag, and a posted date read
+    off the title ("292 days ago") when the board gave none."""
+    from datetime import timedelta
+
+    from jobhunter import normalize as norm
+
+    c = norm.clean_title(job.title, job.company_name)
+    if c.exp_hint:
+        job._exp_hint = c.exp_hint
+    if c.title:
+        job.title = c.title
+    job.title_issue = "truncated" if c.truncated else "placeholder" if c.placeholder else None
+    if job.posted_at is None and c.ago_days is not None:
+        job.posted_at = (job.first_seen_at or utcnow()) - timedelta(days=c.ago_days)
+        job.posted_at_source = "text"
 
 
 def _gate_description(job: "Job", fresher) -> None:
@@ -1241,6 +1383,9 @@ _LATE_INDEXES = (
     ("ix_job_first_seen_at", "job", "first_seen_at"),
     ("ix_job_first_seen_source", "job", "first_seen_source"),
     ("ix_job_first_seen_run_id", "job", "first_seen_run_id"),
+    ("ix_job_board_id", "job", "board_id"),
+    ("ix_job_closed_at", "job", "closed_at"),
+    ("ix_job_last_seen_at", "job", "last_seen_at"),
 )
 
 

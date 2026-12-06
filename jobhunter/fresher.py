@@ -39,9 +39,10 @@ GIG = re.compile(r"\b(freelance|freelancer|task auditor|annotator|annotation|ai 
 
 
 def engineering_title(title: str | None) -> bool:
-    """An engineering title, not gig work. The same test the role score caps at 40 (confidence.py)."""
+    """An engineering title, not gig work and not a placeholder ("Multiple Engineering Positions",
+    P4 2026-12-06). The same test the role score caps at 40 (confidence.py)."""
     t = title or ""
-    return bool(ENG_TITLE.search(t)) and not GIG.search(t)
+    return bool(ENG_TITLE.search(t)) and not GIG.search(t) and not norm.is_placeholder(t)
 
 
 def eligible(job) -> bool:
@@ -115,6 +116,16 @@ def _desc_entry(description: str) -> str | None:
     return None
 
 
+#: 2026-12-06 (P4): "Software Engineer II", "SDE-2" — the second level is not a fresher role unless the
+#: posting itself asks 0–2 years or welcomes new grads.
+_LEVEL_TWO = re.compile(r"\b(?:sde|swe|sdet|engineer|developer|scientist|analyst|programmer|level|l)[- ]?(?:ii|2)\b(?![.\d])"
+                        r"|\bii\b", re.I)
+
+
+#: "Engineer I/II", "Software Engineer I and II": the first level is open too
+_LEVEL_ONE_OR_TWO = re.compile(r"(?:\b|(?<=sde)|(?<=swe))(?:i|1)\s*(?:/|and|&|or|-|–)\s*(?:sde|swe)?\s*(?:ii|2)\b", re.I)
+
+
 def classify(title: str | None, description: str | None = None) -> Verdict:
     """fresher | not_fresher | unknown for one posting, with the reason and the line that says so."""
     t = (title or "").strip()
@@ -131,6 +142,15 @@ def classify(title: str | None, description: str | None = None) -> Verdict:
     phd = required_phd(d)
     if phd and not new_grad:
         return Verdict(NOT_FRESHER, "requires a PhD and no new-grad statement", phd)
+
+    if t and _LEVEL_TWO.search(t) and not _TITLE_STRONG.search(t) and not _LEVEL_ONE_OR_TWO.search(t):
+        quote = _desc_entry(d)
+        if quote:
+            return Verdict(FRESHER, "level II title, but the posting welcomes freshers / new grads", quote)
+        exp = parse_experience(d)
+        if exp.min_years is not None and exp.min_years <= 1 and (exp.max_years is None or exp.max_years <= 2):
+            return Verdict(FRESHER, "level II title, but it asks 0–2 years", exp.quote)
+        return Verdict(NOT_FRESHER, "level II title", t)
 
     if title_entry:
         return Verdict(FRESHER, "entry-level title", t)

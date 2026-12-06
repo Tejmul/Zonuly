@@ -97,6 +97,10 @@ CITIES = ("Bengaluru", "Hyderabad")
 
 K_LAST = "india_jobs:last_run"
 K_UNTIL = "india_jobs:linkedin_until"
+#: 2026-12-06 (master brief P0.4): LinkedIn's terms forbid scraping, so every LinkedIn read in this
+#: module (guest job search, job pages, company pages, name look-ups) is off. jobfound, Instahyre and
+#: the community posts keep running. config india_jobs.linkedin: true is the only way back.
+LINKEDIN_ON = bool(_C.get("linkedin", False))
 K_CURSOR = "india_jobs:cursor"
 K_LEADS = "india_jobs:leads"
 K_IH = "india_jobs:instahyre_cursor"
@@ -178,6 +182,10 @@ def _linkedin(session, rep: Report, url: str, kind: str) -> str | None:
     or a login wall (and records the backoff); None on a one-off failure."""
     from jobhunter.research import web
 
+    if not LINKEDIN_ON:
+        if "linkedin: off (india_jobs.linkedin)" not in rep.problems:
+            rep.problems.append("linkedin: off (india_jobs.linkedin)")
+        return None
     _pace("linkedin.com")
     try:
         r = httpx.get(web.JINA + url, headers={"User-Agent": web.JINA_UA, "Accept": "text/plain"},

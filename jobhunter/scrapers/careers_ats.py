@@ -261,11 +261,11 @@ def _place(*bits) -> str | None:
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats._workable(): Scrape a Workable board's public widget API into RawJob postings. Network call.
-async def _workable(http, slug, name):
-    """Scrape a Workable board's public widget API into RawJob postings. Network call."""
-    st, data = await _get(http, f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
-    if st != HIT:
-        return st, [] if st == MISS else data
+def parse_workable(data, slug, name) -> list[RawJob] | None:
+    """The board's JSON as RawJobs (2026-12-06, P1: shared by the reader and the freshness poll);
+    None when the answer is not this board's shape."""
+    if not isinstance(data, dict):
+        return None
     out = []
     for j in (data or {}).get("jobs") or []:
         loc = _place(j.get("city"), j.get("state"), j.get("country"))
@@ -276,7 +276,16 @@ async def _workable(http, slug, name):
                               description=html_to_text(j.get("description")) or None,
                               posted_at=parse_ts(j.get("published_on") or j.get("created_at")),
                               ats="workable", ats_slug=slug))
-    return HIT, out
+    return out
+
+
+async def _workable(http, slug, name):
+    """Scrape a Workable board's public widget API into RawJob postings. Network call."""
+    st, data = await _get(http, f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
+    if st != HIT:
+        return st, [] if st == MISS else data
+    out = parse_workable(data, slug, name)
+    return (HIT, out) if out is not None else (MISS, [])
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats._smartrecruiters(): Scrape a SmartRecruiters company's public postings API into RawJob postings. Network call.
@@ -298,11 +307,11 @@ async def _smartrecruiters(http, slug, name):
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats._recruitee(): Scrape a Recruitee board's public offers API into RawJob postings. Network call.
-async def _recruitee(http, slug, name):
-    """Scrape a Recruitee board's public offers API into RawJob postings. Network call."""
-    st, data = await _get(http, f"https://{slug}.recruitee.com/api/offers/")
-    if st != HIT:
-        return st, [] if st == MISS else data
+def parse_recruitee(data, slug, name) -> list[RawJob] | None:
+    """The board's JSON as RawJobs (2026-12-06, P1: shared by the reader and the freshness poll);
+    None when the answer is not this board's shape."""
+    if not isinstance(data, dict):
+        return None
     out = []
     for j in (data or {}).get("offers") or []:
         loc = j.get("location") or _place(j.get("city"), j.get("country"))
@@ -312,15 +321,24 @@ async def _recruitee(http, slug, name):
                               remote=bool(j.get("remote")) or looks_remote(loc, j.get("title")),
                               description=html_to_text(j.get("description")) or None,
                               posted_at=parse_ts(j.get("published_at")), ats="recruitee", ats_slug=slug))
-    return HIT, out
+    return out
+
+
+async def _recruitee(http, slug, name):
+    """Scrape a Recruitee board's public offers API into RawJob postings. Network call."""
+    st, data = await _get(http, f"https://{slug}.recruitee.com/api/offers/")
+    if st != HIT:
+        return st, [] if st == MISS else data
+    out = parse_recruitee(data, slug, name)
+    return (HIT, out) if out is not None else (MISS, [])
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats._bamboohr(): Scrape a BambooHR careers list (JSON) into RawJob postings. Network call.
-async def _bamboohr(http, slug, name):
-    """Scrape a BambooHR careers list (JSON) into RawJob postings. Network call."""
-    st, data = await _get(http, f"https://{slug}.bamboohr.com/careers/list", headers={"Accept": "application/json"})
-    if st != HIT:
-        return st, [] if st == MISS else data
+def parse_bamboohr(data, slug, name) -> list[RawJob] | None:
+    """The board's JSON as RawJobs (2026-12-06, P1: shared by the reader and the freshness poll);
+    None when the answer is not this board's shape."""
+    if not isinstance(data, dict):
+        return None
     out = []
     for j in (data or {}).get("result") or []:
         loc = j.get("location") or {}
@@ -331,15 +349,24 @@ async def _bamboohr(http, slug, name):
                               source="bamboohr", location=where,
                               remote=bool(j.get("isRemote")) or looks_remote(where, j.get("jobOpeningName")),
                               ats="bamboohr", ats_slug=slug))
-    return HIT, out
+    return out
+
+
+async def _bamboohr(http, slug, name):
+    """Scrape a BambooHR careers list (JSON) into RawJob postings. Network call."""
+    st, data = await _get(http, f"https://{slug}.bamboohr.com/careers/list", headers={"Accept": "application/json"})
+    if st != HIT:
+        return st, [] if st == MISS else data
+    out = parse_bamboohr(data, slug, name)
+    return (HIT, out) if out is not None else (MISS, [])
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats._breezy(): Scrape a Breezy HR board's JSON feed into RawJob postings. Network call.
-async def _breezy(http, slug, name):
-    """Scrape a Breezy HR board's JSON feed into RawJob postings. Network call."""
-    st, data = await _get(http, f"https://{slug}.breezy.hr/json")
-    if st != HIT:
-        return st, [] if st == MISS else data
+def parse_breezy(data, slug, name) -> list[RawJob] | None:
+    """The board's JSON as RawJobs (2026-12-06, P1: shared by the reader and the freshness poll);
+    None when the answer is not this board's shape."""
+    if not isinstance(data, list):
+        return None
     out = []
     for j in data if isinstance(data, list) else []:
         loc = j.get("location") or {}
@@ -348,7 +375,16 @@ async def _breezy(http, slug, name):
             out.append(RawJob(company_name=name, title=j["name"], url=j["url"], source="breezy", location=where,
                               remote=bool(isinstance(loc, dict) and loc.get("is_remote")) or looks_remote(where, j.get("name")),
                               posted_at=parse_ts(j.get("published_date")), ats="breezy", ats_slug=slug))
-    return HIT, out
+    return out
+
+
+async def _breezy(http, slug, name):
+    """Scrape a Breezy HR board's JSON feed into RawJob postings. Network call."""
+    st, data = await _get(http, f"https://{slug}.breezy.hr/json")
+    if st != HIT:
+        return st, [] if st == MISS else data
+    out = parse_breezy(data, slug, name)
+    return (HIT, out) if out is not None else (MISS, [])
 
 
 # ZONULY ▸ scraping · enrichment ▸ scraping · data ingestion ▸ careers_ats._darwinbox(): Darwinbox's candidate portal is a JS app; its own JSON feed lists every opening
@@ -450,5 +486,5 @@ async def read_board(http: httpx.AsyncClient, ats: str, slug: str, company_name:
         return ERROR, f"{type(e).__name__}"
 
 
-__all__ = ["detect_ats", "links", "careers_links", "jsonld_jobs", "read_board", "API_FETCHERS",
+__all__ = ["parse_workable", "parse_recruitee", "parse_bamboohr", "parse_breezy", "detect_ats", "links", "careers_links", "jsonld_jobs", "read_board", "API_FETCHERS",
            "BOARD_PAGES", "ATS_PATTERNS", "PAGE_HOSTS", "HIT", "MISS", "ERROR"]

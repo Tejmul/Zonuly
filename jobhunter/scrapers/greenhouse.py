@@ -26,6 +26,49 @@ log = logging.getLogger(__name__)
 
 SOURCE = "greenhouse"
 API = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
+#: 2026-12-06 (P1): the list without descriptions (the freshness poll), and one job with its pay ranges
+LIST = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+DETAIL = "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{id}?pay_transparency=true"
+
+
+def _pay(j: dict) -> str | None:
+    """Greenhouse pay transparency (detail with pay_transparency=true): 'USD 120000-150000 (title)'."""
+    for r in j.get("pay_input_ranges") or []:
+        lo, hi = r.get("min_cents"), r.get("max_cents")
+        if lo or hi:
+            cur = r.get("currency_type") or ""
+            lo_s = str(int(lo) // 100) if lo else ""
+            hi_s = str(int(hi) // 100) if hi else ""
+            return f"{cur} {lo_s}-{hi_s}".strip()
+    return None
+
+
+def parse_job(j: dict, slug: str, name: str) -> RawJob | None:
+    """One Greenhouse job dict (list or detail) as a RawJob; None without a URL or title."""
+    url = j.get("absolute_url")
+    title = j.get("title")
+    if not url or not title:
+        return None
+    location = (j.get("location") or {}).get("name")
+    # Greenhouse double-escapes the content field
+    desc = html_to_text(html.unescape(j.get("content") or "")) if j.get("content") else None
+    offices = ", ".join(o.get("name", "") for o in (j.get("offices") or []) if o.get("name"))
+    raw = RawJob(company_name=name, title=title, url=url, source=SOURCE,
+                 location=location or offices or None, remote=looks_remote(location, offices, title),
+                 description=desc, posted_at=parse_ts(j.get("first_published") or j.get("updated_at")),
+                 salary_raw=_pay(j), ats="greenhouse", ats_slug=slug)
+    raw.extra["ats_id"] = str(j.get("id") or "")
+    if j.get("first_published"):
+        raw.extra["posted_at_source"] = "board"
+    return raw
+
+
+def parse_board(data, slug: str, company_name: str | None = None) -> list[RawJob] | None:
+    """A board's JSON as RawJobs; None when the answer is not a Greenhouse board at all."""
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+        return None
+    name = company_name or slug
+    return [r for j in data["jobs"] if (r := parse_job(j, slug, name))]
 
 
 # ZONULY ▸ greenhouse scraping · scraping ▸ scraping · data ingestion ▸ greenhouse.fetch_board(): Scrape a company's public Greenhouse job board API and return its postings as RawJobs.
@@ -34,35 +77,7 @@ async def fetch_board(http: httpx.AsyncClient, slug: str, company_name: str | No
 
     Network call; unescapes and strips the HTML description, and flags remote postings.
     """
-    data = await get_json(http, API.format(slug=slug))
-    if not isinstance(data, dict):
-        return []
-    name = company_name or slug
-    out: list[RawJob] = []
-    for j in data.get("jobs") or []:
-        url = j.get("absolute_url")
-        title = j.get("title")
-        if not url or not title:
-            continue
-        location = (j.get("location") or {}).get("name")
-        # Greenhouse double-escapes the content field
-        desc = html_to_text(html.unescape(j.get("content") or ""))
-        offices = ", ".join(o.get("name", "") for o in (j.get("offices") or []) if o.get("name"))
-        out.append(
-            RawJob(
-                company_name=name,
-                title=title,
-                url=url,
-                source=SOURCE,
-                location=location or offices or None,
-                remote=looks_remote(location, offices, title),
-                description=desc,
-                posted_at=parse_ts(j.get("first_published") or j.get("updated_at")),
-                ats="greenhouse",
-                ats_slug=slug,
-            )
-        )
-    return out
+    return parse_board(await get_json(http, API.format(slug=slug)), slug, company_name) or []
 
 
 # ZONULY ▸ greenhouse scraping · scraping ▸ scraping · data ingestion ▸ greenhouse.fetch(): `companies` are entries from companies.yaml with ats == 'greenhouse'.

@@ -167,6 +167,52 @@ def new_companies_since(session, since) -> int:
         col(Company.first_seen_at) >= since, col(Company.first_seen_backfilled).is_not(True))).one()
 
 
+# ---------------------------------------------------------------- freshness (2026-12-06, master brief P1)
+
+def _job_is_open():
+    from jobhunter.db import Job
+
+    return col(Job.closed_at).is_(None)
+
+
+def roles_open(session) -> int:
+    """Roles not closed by the freshness poll (a role no board ever confirmed counts as open)."""
+    from jobhunter.db import Job
+
+    return session.exec(select(func.count()).select_from(Job).where(_job_is_open())).one()
+
+
+def roles_closed(session) -> int:
+    from jobhunter.db import Job
+
+    return session.exec(select(func.count()).select_from(Job).where(col(Job.closed_at).is_not(None))).one()
+
+
+def roles_new_today(session, now, hours: int | None = None) -> int:
+    """'New today': open roles whose posted_at (else first_seen_at) is within the last 24 h."""
+    from datetime import timedelta
+
+    from jobhunter import CONFIG
+    from jobhunter.db import Job
+
+    hours = hours or int((CONFIG.get("freshness") or {}).get("new_today_hours", 24))
+    since = now - timedelta(hours=hours)
+    when = func.coalesce(Job.posted_at, Job.first_seen_at)
+    return session.exec(select(func.count()).select_from(Job).where(_job_is_open(), when >= since,
+                                                                     col(Job.first_seen_backfilled).is_not(True))).one()
+
+
+def boards_by_ats(session) -> dict[str, dict[str, int]]:
+    """ats -> status -> boards (ats_board)."""
+    from jobhunter.db import AtsBoard
+
+    out: dict[str, dict[str, int]] = {}
+    for ats, status, n in session.exec(select(AtsBoard.ats, AtsBoard.status, func.count())
+                                       .group_by(AtsBoard.ats, AtsBoard.status)).all():
+        out.setdefault(ats, {})[status] = n
+    return out
+
+
 def unique_companies_by_source(session, since) -> dict[str, int]:
     """first_seen_source -> companies it found first since `since`. Each company counts for exactly
     one source, so the shares add up to 100% — the number every source is judged by."""
@@ -336,3 +382,23 @@ __all__ = ["HAS_ADDRESS", "IS_PERSON", "TRACKED", "address_counts_by_company", "
            "ready_referrers", "shown_address", "verified_addresses",
            "FUNNEL_STEPS", "funnel", "last_export", "new_companies_since", "new_high_pay_companies", "new_items_by_day", "run_stats",
            "unique_companies_by_source"]
+
+
+def bounce_rate_by_status(session) -> dict[str, dict]:
+    """P5: of the CSV rows his n8n flow reported on (scripts/import_send_results.py), how many bounced —
+    verified addresses apart from found ones. rate is None until a row of that kind has a result."""
+    from jobhunter.db import CsvBatchContact
+
+    out: dict[str, dict] = {}
+    rows = session.exec(select(CsvBatchContact.email_status, CsvBatchContact.result, func.count())
+                        .where(col(CsvBatchContact.result).is_not(None))
+                        .group_by(CsvBatchContact.email_status, CsvBatchContact.result)).all()
+    for status, result, n in rows:
+        d = out.setdefault(status or "unknown", {"reported": 0, "bounced": 0, "rate": None})
+        d["reported"] += n
+        d["bounced"] += n if result == "bounced" else 0
+    for d in out.values():
+        d["rate"] = round(d["bounced"] / d["reported"], 3) if d["reported"] else None
+    for k in ("verified", "found"):
+        out.setdefault(k, {"reported": 0, "bounced": 0, "rate": None})
+    return out
