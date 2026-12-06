@@ -1268,6 +1268,7 @@ schedule:
     social.mastodon: {label: com.zonuly.social.mastodon, command: [schedule, run, social.mastodon], every_minutes: 45, minute: 22, budget_seconds: 600, lock: data/social-mastodon.lock, enabled: true}
     social.hn:       {label: com.zonuly.social.hn, command: [schedule, run, social.hn], every_hours: 6, minute: 40, budget_seconds: 900, lock: data/social-hn.lock, enabled: true}
     social.classify: {label: com.zonuly.social.classify, command: [schedule, run, social.classify], minutes: [50, 20], budget_seconds: 1200, lock: data/social-classify.lock, enabled: true}
+    social.x:        {label: com.zonuly.social.x, command: [schedule, run, social.x], every_hours: 12, start_hour: 9, minute: 10, budget_seconds: 900, lock: data/social-x.lock, enabled: true}   # logged-in read-only X search (free, capped)
     social.x_api:    {label: com.zonuly.social.x_api, command: [schedule, run, social.x_api], every_hours: 12, start_hour: 8, minute: 0, budget_seconds: 600, lock: data/social-x.lock, enabled: false}   # checkpoint A: paid
 # 2026-12-06 (WP2): dead-man's-switch pings (jobhunter/heartbeat.py, Healthchecks). Off until a check
 # URL is set — preferably in .env as ZONULY_HC_TICK_FREE etc., or here under urls (tick.free: https://hc-ping.com/…).
@@ -1288,11 +1289,12 @@ sources:
   freehire_opts:
     posted_within_days: 14
     max_pages: 10
-  # 2026-12-06 (master brief P0.4): OFF — this route reads LinkedIn job pages, and LinkedIn's terms forbid
-  # scraping. Agent Reach's other public routes (research/) keep running and are measured. Was: true (2026-12-02).
-  agent_reach: false
+  # 2026-12-06 evening, Tejmul: "use agent reach for linkedin" — back on (P0.4 had switched it off that morning).
+  # LinkedIn's PUBLIC job pages through Agent Reach's public-web route (no login, never the opencli browser);
+  # the companies it finds go to the people step, which finds the referrers.
+  agent_reach: true
   agent_reach_opts:
-    places: [remote India, Bengaluru, Hyderabad]   # remote first
+    places: [Remote, remote India, Bengaluru, Hyderabad]   # global remote first
     per_query: 10
     parallel: 2
   cutshort: false
@@ -1413,7 +1415,10 @@ api:
   - http://127.0.0.1:3000
 research:
   paid_backends: false        # 2026-12-06 (master brief checkpoint A): keyed Exa API + scrape.do never called; true only with Tejmul's OK
-  x_session_enabled: false          # dead key: logged-in X search was removed for good (social brief P9.1, 2026-12-06) — official API only
+  # 2026-12-06 evening, Tejmul: "use cooking for x which i would feel better" — the logged-in X search is back
+  # (it was removed that morning by social brief P9.1). Cookies X_AUTH_TOKEN + X_CT0 in .env; read-only, search
+  # only, x_daily_searches a day, x_min_gap_seconds apart. A suspension stops it; it is never retried with a new account.
+  x_session_enabled: true
   # The `gh` CLI is signed in as the user's own GitHub account. Scrapers do not borrow it:
   # GitHub mining uses only GITHUB_TOKEN in .env — make that a token of a separate account.
   use_personal_github_login: false
@@ -1675,6 +1680,10 @@ social:                         # social brief P9 (jobhunter/social.py) — a po
     silent_seconds: 600
     max_rss_mb: 300
     max_replay_hours: 6
+  x_session:                    # 2026-12-06 evening (Tejmul): X through the logged-in read-only session — free, capped
+    searches_per_run: 3         # the 10 X searches a day (research.x_daily_searches) are shared with harvest + handles
+    reserve: 4                  # this job never takes the day's last 4
+    posts_per_search: 20
   x_api:                        # P9.4 (4): the official X API — PAID (checkpoint A), off. Bearer X_API_BEARER only, never cookies
     enabled: false
     daily_post_cap: 300         # ≈ $1.50 a day at the price below

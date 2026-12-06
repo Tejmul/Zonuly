@@ -168,17 +168,21 @@ for the visual.
   public LinkedIn profiles (`"Company" engineer site:linkedin.com/in`) through the keyless web search and reads the
   name and role from the result — never a login, never the profile page. Since 2026-12-06 the first keyless engine
   is Yahoo's public results page (`research/web._yahoo_search`): Jina's DDG route was 403, Startpage empty and the
-  Exa MCP rate-limited, and LinkedIn people had fallen from ~100–200 a day to 0–1. LinkedIn's job search stays off
-  (`sources.agent_reach`, `india_jobs.linkedin`): its guest search ignores the remote filter and 429s in two calls.
+  Exa MCP rate-limited, and LinkedIn people had fallen from ~100–200 a day to 0–1. Yahoo is paced 12 s for the whole
+  machine and kept for these profile searches. LinkedIn job posts come in through Agent Reach's public route
+  (`sources.agent_reach`, on again 2026-12-06 evening on his word); the india_jobs guest search stays off.
 - **No DSA cap** (2026-11-02: *"remove the cap of dsa we are in need of companies now"*). A DSA-heavy
   interview loop no longer parks a company (`decide.dsa.park: false`) and no longer drops it from the
   mixer (`mixer.max_dsa: 1.0`). DSA still lowers the `loop` probability, so those companies rank lower —
   they are simply never taken off the board. Pay is the bar; DSA is not.
-- **X: official API only, never cookies or scrapers** (2026-12-06, social brief P9.1, `system docs/SOCIAL-BRIEF-2026-12.md`).
-  The logged-in path in `research/x_search.py` is removed; `doctor` fails while `X_AUTH_TOKEN` / `X_CT0` are set.
-  No Nitter, XCancel, RSSHub X routes, viewer sites or scraping resellers. The official API adapter ships off
-  (checkpoint A). **A social post is a lead, never a job** (`jobhunter/social.py`, table `social_signal`): it can
-  admit a company and heat its board; only a polled, classified role reaches Today's 10 or the CSV.
+- **X: the logged-in read-only session, free and capped** (2026-12-06 evening, Tejmul: *"use cooking for x which i
+  would feel better"*, no paid plan — this reverses social brief P9.1 from the same morning). `research/x_search.py`
+  searches with the cookies X_AUTH_TOKEN + X_CT0 in .env (research.x_session_enabled), read-only, 10 searches a day,
+  30 s apart; the schedule job `social.x` (`scrapers/social/x_session.py`) takes 3 a run twice a day and leaves 4 for
+  harvest and handles. A logged-out or restricted session stops it, never retried with another account. The paid
+  official API adapter stays off (checkpoint A). No Nitter, XCancel, RSSHub X routes, viewer sites or scraping
+  resellers. **A social post is a lead, never a job** (`jobhunter/social.py`, table `social_signal`): it can admit a
+  company and heat its board; only a polled, classified role reaches Today's 10 or the CSV.
 - Layering: `db/llm/normalize` ← `scrapers/contacts/outreach` ← `pipeline/matcher/kg` ← `api` ← `dashboard`.
   Nothing imports upward.
 - The machine has 8 GB RAM and no model runtime. Until step 1 of v3 lands, `llm.py` still contains the old

@@ -347,3 +347,64 @@ def test_the_social_jobs_are_aligned_and_x_is_off():
     for name in ("social.mastodon", "social.hn", "social.classify", "social.x_api"):
         assert name in schedule.RUNNERS
     assert [p for p in schedule.check(loaded={}) if p["job"].startswith("social")] == []
+
+
+# ------------------------------------------------------------------ X through the logged-in session (2026-12-06 evening)
+
+from jobhunter.research import x_search  # noqa: E402
+from jobhunter.scrapers.social import x_session as xs  # noqa: E402
+
+
+def _tweet(i, text, *, url=None, bio_url=None):
+    return {"__typename": "Tweet", "rest_id": str(i),
+            "legacy": {"full_text": text, "created_at": "Sun Dec 06 10:00:00 +0000 2026", "lang": "en",
+                       "entities": {"urls": [{"expanded_url": url}] if url else []}},
+            "core": {"user_results": {"result": {"legacy": {
+                "screen_name": "acme_cto", "name": "Asha", "description": "CTO @ Acme",
+                "entities": {"url": {"urls": [{"expanded_url": bio_url}] if bio_url else []}}}}}}}
+
+
+def test_an_x_record_carries_the_real_links_and_the_bio():
+    r = x_search._record(_tweet(1, "We're hiring https://t.co/x", url="https://jobs.ashbyhq.com/acme",
+                                bio_url="https://acme.dev"))
+    assert r["links"] == ["https://jobs.ashbyhq.com/acme"] and r["bio_urls"] == ["https://acme.dev"]
+    p = xs.to_post(r)
+    assert p.platform == "x" and p.uri == "https://x.com/acme_cto/status/1" and p.posted_at == NOW.replace(hour=10)
+    assert p.author_urls == ["https://acme.dev"] and p.links == ["https://jobs.ashbyhq.com/acme"]
+
+
+def _x_run(monkeypatch, results, *, left=10):
+    seen = []
+    import jobhunter.social as social
+
+    monkeypatch.setattr(social, "ingest", lambda platform, posts: seen.append((platform, posts)) or
+                        type("N", (), {"seen": len(posts), "stored": len(posts), "as_dict": lambda self: {}})())
+    calls = []
+    budget = {"left": left}
+
+    def search(q, limit=20, fresh=False):
+        calls.append(q)
+        budget["left"] -= 1
+        return results.pop(0) if results else {"posts": []}
+
+    state = {}
+    out = xs.run(search=search, budget=lambda: dict(budget), state=state)
+    return out, calls, seen, state
+
+
+def test_the_x_job_ingests_posts_and_rotates_its_queries(monkeypatch):
+    rec = x_search._record(_tweet(1, "We're hiring a founding engineer, remote", url="https://jobs.ashbyhq.com/acme"))
+    out, calls, seen, state = _x_run(monkeypatch, [{"posts": [rec]}])
+    assert len(calls) == xs.PER_RUN and seen[0][0] == "x" and len(seen[0][1]) == 1
+    assert state[xs._CURSOR] == str(xs.PER_RUN)
+
+
+def test_the_x_job_leaves_the_reserve_for_harvest(monkeypatch):
+    out, calls, _, _ = _x_run(monkeypatch, [], left=xs.RESERVE + 1)
+    assert len(calls) == 1 and "leaving" in out["stopped"]
+
+
+def test_a_logged_out_session_stops_the_x_job(monkeypatch):
+    err = {"posts": [], "error": "X did not serve search — the session is logged out or the account is restricted."}
+    out, calls, _, _ = _x_run(monkeypatch, [err])
+    assert len(calls) == 1 and "not retried" in out["stopped"]

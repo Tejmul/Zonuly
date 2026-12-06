@@ -22,13 +22,19 @@ NOW = datetime(2026, 12, 6, 12, 0)
 
 # ------------------------------------------------------------------ P9.1 X lock-down
 
-def test_logged_in_x_search_is_gone(monkeypatch):
-    monkeypatch.setenv("X_AUTH_TOKEN", "a")
-    monkeypatch.setenv("X_CT0", "b")
+def test_the_x_session_needs_the_switch_and_both_cookies(monkeypatch):
+    """2026-12-06 evening: the logged-in X search is back (Tejmul), still behind research.x_session_enabled."""
+    vals = {"X_AUTH_TOKEN": "a", "X_CT0": "b"}
+    monkeypatch.setattr(x_search, "secret", lambda k: vals.get(k, ""))
+    monkeypatch.setitem(x_search.CONFIG.setdefault("research", {}), "x_session_enabled", True)
+    assert x_search.session_present() is True
+    monkeypatch.setitem(x_search.CONFIG["research"], "x_session_enabled", False)
     assert x_search.session_present() is False
     out = x_search.search("we're hiring founding engineer")
-    assert out["posts"] == [] and "disabled for good" in out["error"]
-    assert x_search.budget()["left"] == 0
+    assert out["posts"] == [] and "no X session" in out["error"]
+    monkeypatch.setitem(x_search.CONFIG["research"], "x_session_enabled", True)
+    vals.pop("X_CT0")
+    assert x_search.session_present() is False
 
 
 def test_doctor_sees_the_x_cookies(monkeypatch):
@@ -40,7 +46,7 @@ def test_doctor_sees_the_x_cookies(monkeypatch):
     assert x_search.cookies_present() == []
 
 
-def test_doctor_fails_while_x_cookies_are_set(monkeypatch):
+def test_doctor_reports_the_x_session_and_does_not_fail(monkeypatch):
     import importlib.util
     import sys
     from pathlib import Path
@@ -52,12 +58,14 @@ def test_doctor_fails_while_x_cookies_are_set(monkeypatch):
     sys.modules["run_cli"] = run
     spec.loader.exec_module(run)
     monkeypatch.setattr(x_search, "cookies_present", lambda: ["X_AUTH_TOKEN", "X_CT0"])
+    monkeypatch.setattr(x_search, "session_present", lambda: True)
+    monkeypatch.setattr(x_search, "budget", lambda: {"cap": 10, "used": 2, "left": 8})
     import jobhunter.llm as llm_mod
     import jobhunter.matcher as matcher_mod
     monkeypatch.setattr(llm_mod, "health", lambda: {"budget": {"day": {"spent_inr": 0, "cap_inr": 1}, "over_cap": False}})
     monkeypatch.setattr(matcher_mod, "counts", lambda: {})
     res = CliRunner().invoke(run.app, ["doctor"])
-    assert res.exit_code == 1 and "X session cookies are set" in res.output
+    assert res.exit_code == 0 and "X session on (read-only search, 2/10 today)" in res.output
 
 
 # ------------------------------------------------------------------ P9.2 resolver
