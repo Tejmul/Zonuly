@@ -463,6 +463,26 @@ modules:
     layer_order: 2
     summary: Knowledge graph — store (SQLite nodes/edges/FTS), context loader, data sync, compose, brief, export.
     depends_on: [module:jobhunter.db]
+  - id: module:jobhunter.poller
+    label: poller.py
+    path: jobhunter/poller.py
+    layer_order: 2
+    summary: P1 freshness poll of every ATS board (hot / warm / cold tiers, ETag, a role closes after 2 complete misses, moved / gone boards); P3 adds Rippling, Gem, Pinpoint, Personio, Teamtailor (scrapers/ats_extra.py) and curated Workday tenants (2026-12-06).
+  - id: module:jobhunter.index_discover
+    label: index_discover.py
+    path: jobhunter/index_discover.py
+    layer_order: 2
+    summary: P2 board index — Common Crawl cluster.idx range reads (the CDX server 504s), HN Who-is-hiring links, YC hiring diff, Workable search, name probing; every find is a candidate board, verified by one live read + the board's own name + admission before the poll sees it. Schedule job index.discover (Sat 02:00, 3 h).
+  - id: module:jobhunter.feeds
+    label: feeds.py
+    path: jobhunter/feeds.py
+    layer_order: 2
+    summary: P3 schedule jobs feeds.fast (Himalayas worldwide + UTC+5:30 + India, Jobicy, Remote OK, WWR, Arbeitnow, Remotive once a day, Workable search; HN thread on the 1st-3rd) and funding.rss (hourly, + ETtech, Indian Startup News, Crunchbase News). poll.warm and the tick stop reading what these jobs read.
+  - id: module:jobhunter.today10
+    label: today10.py
+    path: jobhunter/today10.py
+    layer_order: 2
+    summary: P6 Today's 10 — ten roles to apply to each day, links resolved to the employer, dead links (404/410) dropped, 3-day roll-off, applied → referral people step; data/reports/today10_<day>.md and /api/apply.
   - id: module:jobhunter.runs
     label: runs.py
     path: jobhunter/runs.py
@@ -1981,6 +2001,24 @@ features:
     implemented_in: [module:jobhunter.runs, module:jobhunter.health]
     serves: [constraint:context-continuity]
     related: [decision:d22-upgrade-brief-2026-12]
+  - id: feature:master-brief-p1-p8
+    label: Master brief P0-P8 — freshness poll, board index, new sources, clean data, 7-column CSV, Today's 10, pay-first score, five dashboard pages
+    summary: >
+      system docs/MASTER-BRIEF-2026-12.md, built 2026-12-06. P0 pre-flight (aligned launchd timetable, polite
+      client, one nightly backup, description gate, source switches) and P1/P4-P7 merged in PRs #29 and #30:
+      poller (15,036 open / 2,535 closed roles on 1,865 boards, full poll ~6.6 min), title backfill (746 fixed),
+      the 7-column CSV (csv make / csv results; bounces leave the contact), Today's 10, pay-first company_score
+      with the not-employer gate. P2/P3/P8 on branch upgrade/p2-p3-p8-discovery-sources-dashboard: the board
+      index (index_discover, candidates never polled until verified; slug datasets carry no licence so none
+      imported), five new ATS adapters + curated Workday, the feeds.fast and funding.rss jobs, config
+      switch-offs (JobSpy / Getro / Jooble have no code; SmartRecruiters and Agent Reach LinkedIn off), and the
+      dashboard pages Today, Scrapers, Funnel, Opportunities, Apply. Source report + Agent Reach decision due
+      after 7 days of scrape_run data (2026-12-13).
+    status: built
+    stage: stage:platform
+    implemented_in: [module:jobhunter.poller, module:jobhunter.index_discover, module:jobhunter.feeds, module:jobhunter.today10]
+    serves: [constraint:context-continuity]
+    related: [decision:d22-upgrade-brief-2026-12, feature:scrape-run-observability]
 # ------------------------------------------------------------------ decisions (FINAL-PLAN §3 + this session)
 decisions:
   - id: decision:d22-underrated-only

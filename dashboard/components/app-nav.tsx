@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
-  Activity, BookOpen, Building2, Calendar, Crosshair, Globe, GraduationCap, Inbox, LayoutGrid, Mail, MessageSquare, MessagesSquare, Network, PanelLeft, Send, Settings, Star, Users, Workflow,
+  Activity, Banknote, BookOpen, Briefcase, Building2, Calendar, ChevronDown, ChevronRight, Crosshair, Filter, Gauge, Globe, GraduationCap, Inbox, LayoutGrid,
+  Mail, MessageSquare, MessagesSquare, Network, PanelLeft, Send, Settings, Star, Sun, Users, Workflow,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme";
 import { AccountMenu } from "@/components/sign-in-gate";
@@ -14,9 +15,24 @@ import { useSidebar } from "@/components/frame";
 import { Logo } from "@/components/logo";
 import { useApi, type GmailSetup } from "@/lib/api";
 
+type NavLink = { href: string; label: string; icon: typeof Sun; operatorOnly?: boolean };
+
+// 2026-12-06 (master brief P8): five pages first — what to look at each morning, in that order.
+// Everything that was in the menu before is still there, under "More".
+const PRIMARY: NavLink[] = [
+  { href: "/today", label: "Today", icon: Sun },
+  // every source's verdict, last run, new items and errors (scrape_run, health.py)
+  { href: "/scrapers", label: "Scrapers", icon: Gauge },
+  { href: "/funnel", label: "Funnel", icon: Filter },
+  // companies by the pay-first score (company_score.py)
+  { href: "/opportunities", label: "Opportunities", icon: Banknote },
+  // Today's 10 and the Applied / Skip / Not eligible buttons
+  { href: "/apply", label: "Apply", icon: Briefcase },
+];
+
 // The order is the workflow: find companies (list or map) → the people at them →
 // approve the drafts → watch what comes back. Roles live inside each company page.
-const LINKS = [
+const MORE: NavLink[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
   { href: "/companies", label: "Companies", icon: Building2 },
   // roles by the odds of getting selected — India and Remote (confidence.py)
@@ -47,6 +63,9 @@ const LINKS = [
   // how all of it works — its own frame at /docs, with a sidebar and search
   { href: "/docs", label: "Docs", icon: BookOpen },
 ];
+
+const LINKS: NavLink[] = [...PRIMARY, ...MORE];
+const PRIMARY_HREFS = new Set(PRIMARY.map((l) => l.href));
 
 /* How many drafts wait for the user (2026-10-16: "I don't see any notification").
    Polled every minute, and at once when a review action anywhere fires the
@@ -90,13 +109,63 @@ function QueueBadge({ count }: { count: ReviewCount | null }) {
 function useLinks() {
   const path = usePathname();
   const { publicInstance } = useAccess();
-  return LINKS.filter((l) => !(l.operatorOnly && publicInstance)).map((l) => ({
+  const links = LINKS.filter((l) => !(l.operatorOnly && publicInstance)).map((l) => ({
     ...l,
+    primary: PRIMARY_HREFS.has(l.href),
     // /companies/12 belongs to the atlas, so the atlas tab stays lit there
     // a deeper link of its own ("/outreach/proposal") wins over its parent ("/outreach")
     active: path === l.href || (path.startsWith(l.href + "/") && !LINKS.some((o) => o.href.startsWith(l.href + "/") && path.startsWith(o.href)))
       || (l.href === "/companies" && path.startsWith("/companies")),
   }));
+  const primary = links.filter((l) => l.primary);
+  const more = links.filter((l) => !l.primary);
+  return { primary, more, inMore: more.some((l) => l.active) || path.startsWith("/settings") };
+}
+
+/** "More" opens by itself on arriving at one of its own pages; otherwise it stays as the
+ *  visitor left it while the app is open. */
+function useMoreOpen(inMore: boolean): [boolean, () => void] {
+  const [s, setS] = useState<{ chosen: boolean | null; inMore: boolean }>({ chosen: null, inMore });
+  // arriving on a More page clears an earlier "closed" (state adjusted during render, not in an effect)
+  if (s.inMore !== inMore) setS({ chosen: inMore ? null : s.chosen, inMore });
+  const open = s.chosen ?? inMore;
+  return [open, () => setS((x) => ({ ...x, chosen: !(x.chosen ?? x.inMore) }))];
+}
+
+type ShownLink = ReturnType<typeof useLinks>["primary"][number];
+
+function SideLink({ l, review }: { l: ShownLink; review: ReviewCount | null }) {
+  const Icon = l.icon;
+  return (
+    <Link
+      href={l.href}
+      aria-current={l.active ? "page" : undefined}
+      className={`flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium transition-colors duration-150 ${
+        l.active ? "bg-surface-2 text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
+      }`}
+    >
+      <Icon size={16} strokeWidth={1.8} className="shrink-0" />
+      {l.label}
+      {l.href === "/queue" ? <QueueBadge count={review} /> : null}
+    </Link>
+  );
+}
+
+function RowLink({ l, review }: { l: ShownLink; review: ReviewCount | null }) {
+  return (
+    <Link
+      href={l.href}
+      aria-current={l.active ? "page" : undefined}
+      className={`shrink-0 cursor-pointer rounded-md px-3 py-1.5 text-[13px] transition-colors duration-150 ${
+        l.active ? "bg-surface-2 font-medium text-ink" : "text-ink-2 hover:text-ink"
+      }`}
+    >
+      {l.label}
+      {l.href === "/queue" && review && review.waiting > 0 ? (
+        <span className="tnum ml-1.5 rounded-full bg-ink px-1.5 text-[11px] font-semibold text-on-ink">{review.waiting}</span>
+      ) : null}
+    </Link>
+  );
 }
 
 /* 2026-09-20: the nav moved from a row across the top to a sidebar, after the
@@ -107,7 +176,8 @@ function useLinks() {
    whole; black and white only — the active item is a grey pill with ink text. */
 
 export function Sidebar() {
-  const links = useLinks();
+  const { primary, more, inMore } = useLinks();
+  const [moreOpen, toggleMore] = useMoreOpen(inMore);
   const review = useReviewCount();
   const onSettings = usePathname().startsWith("/settings");
   const { publicInstance } = useAccess();
@@ -125,23 +195,20 @@ export function Sidebar() {
       <Logo size={18} className="px-1.5 text-[15px]" />
       <nav aria-label="Sections" className="flex flex-col gap-0.5">
         <div className="marginal px-2.5 pb-2">Main menu</div>
-        {links.map((l) => {
-          const Icon = l.icon;
-          return (
-            <Link
-              key={l.href}
-              href={l.href}
-              aria-current={l.active ? "page" : undefined}
-              className={`flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium transition-colors duration-150 ${
-                l.active ? "bg-surface-2 text-ink" : "text-ink-2 hover:bg-surface-2 hover:text-ink"
-              }`}
-            >
-              <Icon size={16} strokeWidth={1.8} className="shrink-0" />
-              {l.label}
-              {l.href === "/queue" ? <QueueBadge count={review} /> : null}
-            </Link>
-          );
-        })}
+        {primary.map((l) => <SideLink key={l.href} l={l} review={review} />)}
+        <button
+          type="button"
+          onClick={toggleMore}
+          aria-expanded={moreOpen}
+          aria-controls="nav-more"
+          className="mt-3 flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left hover:bg-surface-2"
+        >
+          {moreOpen ? <ChevronDown size={13} className="text-ink-3" /> : <ChevronRight size={13} className="text-ink-3" />}
+          <span className="marginal">More</span>
+          {!moreOpen ? <QueueBadge count={review} /> : null}
+        </button>
+        <div id="nav-more" className={`${moreOpen ? "flex" : "hidden"} flex-col gap-0.5`}>
+          {more.map((l) => <SideLink key={l.href} l={l} review={review} />)}
         {/* Settings is the operator's own setup — Gmail, config, his resume — so not on the public site */}
         {!publicInstance && <Link
           href="/settings"
@@ -153,6 +220,7 @@ export function Sidebar() {
           <Settings size={16} strokeWidth={1.8} className="shrink-0" />
           Settings
         </Link>}
+        </div>
       </nav>
 
       {!publicInstance ? (
@@ -178,7 +246,8 @@ export function Sidebar() {
 }
 
 export function AppNav() {
-  const links = useLinks();
+  const { primary, more, inMore } = useLinks();
+  const [moreOpen, toggleMore] = useMoreOpen(inMore);
   const review = useReviewCount();
   const { open, toggle } = useSidebar();
   const { publicInstance } = useAccess();
@@ -222,22 +291,29 @@ export function AppNav() {
           aria-label="Sections"
           className={`scrollbar-none -mx-4 flex items-center gap-1 overflow-x-auto px-4 pb-2 ${open ? "lg:hidden" : ""}`}
         >
-          {links.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              aria-current={l.active ? "page" : undefined}
-              className={`shrink-0 cursor-pointer rounded-md px-3 py-1.5 text-[13px] transition-colors duration-150 ${
-                l.active ? "bg-surface-2 font-medium text-ink" : "text-ink-2 hover:text-ink"
-              }`}
-            >
-              {l.label}
-              {l.href === "/queue" && review && review.waiting > 0 ? (
-                <span className="tnum ml-1.5 rounded-full bg-ink px-1.5 text-[11px] font-semibold text-on-ink">{review.waiting}</span>
-              ) : null}
-            </Link>
-          ))}
+          {primary.map((l) => <RowLink key={l.href} l={l} review={review} />)}
+          <button
+            type="button"
+            onClick={toggleMore}
+            aria-expanded={moreOpen}
+            aria-controls="row-more"
+            className="ml-1 flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line px-2.5 py-1 text-[13px] text-ink-2 hover:text-ink"
+          >
+            More {moreOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {!moreOpen && review && review.waiting > 0 ? (
+              <span className="tnum ml-1 rounded-full bg-ink px-1.5 text-[11px] font-semibold text-on-ink">{review.waiting}</span>
+            ) : null}
+          </button>
         </nav>
+        {moreOpen ? (
+          <nav
+            id="row-more"
+            aria-label="More sections"
+            className={`scrollbar-none -mx-4 flex items-center gap-1 overflow-x-auto border-t border-line px-4 py-1.5 ${open ? "lg:hidden" : ""}`}
+          >
+            {more.map((l) => <RowLink key={l.href} l={l} review={review} />)}
+          </nav>
+        ) : null}
       </div>
     </header>
   );

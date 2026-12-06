@@ -1154,6 +1154,11 @@ scoring:
 # 2026-12-06 (master brief P5): the CSV Tejmul mails from his own n8n — exactly
 # Name,Company,Role,Email,Email Status,Subject,Message. jobhunter/csvout.py, `run.py csv`.
 # 2026-12-06 (master brief P6): Today's 10 — jobhunter/today10.py, launchd com.zonuly.today10 at 07:30 IST.
+# 2026-12-06 (master brief P2): the ATS board index — jobhunter/index_discover.py, launchd Sat 02:00 IST.
+index_discover:
+  crawls: 3               # the latest Common Crawl crawls read (cluster.idx + range reads; the CDX server 504s)
+  verify_tries: 3         # a candidate board that never answers completely (or has no name) is dead after this
+  workable_pages: 10      # per query, jobs.workable.com cross-employer search (undocumented: one at a time)
 today10:
   count: 10
   days: 7                 # posted within; widened to widen_days when fewer than count qualify
@@ -1214,16 +1219,16 @@ schedule:
     tick.free:      {label: com.zonuly.tick.free, command: [tick, run, --kind, free], minutes: [5, 35], budget_seconds: 1200, lock: data/tick.lock, log: tick-free, enabled: true}
     audit:          {label: com.zonuly.audit, command: [audit, run], minutes: [55], budget_seconds: 300, lock: none, log: audit-run, enabled: true}
     backup:         {label: com.zonuly.backup, command: [backup], at: "00:30", budget_seconds: 1200, lock: data/backup.lock, enabled: true}
-    feeds.fast:     {label: com.zonuly.feeds.fast, command: [schedule, run, feeds.fast], every_hours: 2, minute: 15, budget_seconds: 600, lock: data/feeds.lock, enabled: false}     # P3
+    feeds.fast:     {label: com.zonuly.feeds.fast, command: [schedule, run, feeds.fast], every_hours: 2, minute: 15, budget_seconds: 600, lock: data/feeds.lock, enabled: true}     # P3 (jobhunter/feeds.py)
     # P1 (2026-12-06): the three poll jobs share one lock, so their windows must not overlap (schedule check
     # flags it): hot runs at 02:45, 05:45 … 23:45 (start_hour 2), warm 01:00–02:30, cold Sunday 03:30 (the
     # brief's 03:00 would land inside the 02:45 hot run and be skipped).
     poll.hot:       {label: com.zonuly.poll.hot, command: [schedule, run, poll.hot], every_hours: 3, start_hour: 2, minute: 45, budget_seconds: 2400, lock: data/poll.lock, enabled: true}
     poll.warm:      {label: com.zonuly.poll.warm, command: [schedule, run, poll.warm], at: "01:00", budget_seconds: 5400, lock: data/poll.lock, enabled: true}     # feeds' full read + warm boards (tick.nightly_refresh)
     poll.cold:      {label: com.zonuly.poll.cold, command: [schedule, run, poll.cold], at: "03:30", weekday: 0, budget_seconds: 7200, lock: data/poll.lock, enabled: true}
-    funding.rss:    {label: com.zonuly.funding.rss, command: [schedule, run, funding.rss], minutes: [25], budget_seconds: 300, lock: data/funding.lock, enabled: false}     # P3
+    funding.rss:    {label: com.zonuly.funding.rss, command: [schedule, run, funding.rss], minutes: [25], budget_seconds: 300, lock: data/funding.lock, enabled: true}     # P3 (feeds.run_funding)
     funding.formd:  {label: com.zonuly.funding.formd, command: [schedule, run, funding.formd], at: "06:00", budget_seconds: 900, lock: data/funding.lock, enabled: false}
-    index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:00", weekday: 6, budget_seconds: 10800, lock: data/index.lock, enabled: false}   # P2
+    index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:00", weekday: 6, budget_seconds: 10800, lock: data/index.lock, enabled: true}   # P2
     today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: true}    # P6
 # 2026-12-06 (WP2): dead-man's-switch pings (jobhunter/heartbeat.py, Healthchecks). Off until a check
 # URL is set — preferably in .env as ZONULY_HC_TICK_FREE etc., or here under urls (tick.free: https://hc-ping.com/…).
@@ -1253,6 +1258,23 @@ sources:
     parallel: 2
   cutshort: false
   instahyre: false
+  # 2026-12-06 (master brief P3): the new remote feeds, read by schedule job feeds.fast (jobhunter/feeds.py)
+  jobicy: true          # unreachable from this machine on 12-06 (every connection reset); fails cleanly
+  arbeitnow: true       # no UK variant exists; mostly German on-site — keeps only remote-from-India rows
+  remotive: true        # throttles itself to once a day (data is 24 h late, rate-limited)
+  workable_search: true
+  feeds_opts:
+    jobicy_geos: [apac, anywhere]
+    jobicy_cache_hours: 6
+    arbeitnow_pages: 4
+    remotive_daily_hours: 22
+    workable_pages: 3
+    workable_max_age_days: 30
+  # P3 switch-offs, written out so nobody turns them on by accident. JobSpy, Getro and Jooble have no code
+  # in ZoNuLy at all; SmartRecruiters is disabled_ats below; Agent Reach's LinkedIn route is agent_reach above.
+  jobspy: false
+  getro: false
+  jooble: false
   # 2026-12-06 (P0.4): boards not read at all — SmartRecruiters' API robots.txt admits only LinkedInBot
   disabled_ats: [smartrecruiters]
   request_timeout: 25
@@ -1265,6 +1287,9 @@ sources:
   max_retry_after_seconds: 60
   # was a Chrome browser string; the brief asks for an identifying one. Watch the first runs for new 403s.
   user_agent: ZoNuLy/1.0 (job-search research by one person; +https://zonuly.tejmul.in)
+feeds_fast:                     # master brief P3 (jobhunter/feeds.py)
+  sources: [himalayas, jobicy, remoteok, wwr, arbeitnow, remotive, workable_search]
+  hn_days: [1, 2, 3]            # the HN "Who is hiring" thread joins on these days of the month
 scheduler:
   scrape_hour: 8
   daily_scrape: true    # 2026-10-23: back on with the scrapers (company and role scraping runs again)

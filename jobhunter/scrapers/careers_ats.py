@@ -66,6 +66,13 @@ ATS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("zohorecruit", re.compile(r"\b([a-z0-9-]+)\.zohorecruit\.(?:com|in|eu)", re.I)),
     ("freshteam", re.compile(r"\b([a-z0-9-]+)\.freshteam\.com", re.I)),
     ("teamtailor", re.compile(r"\b([a-z0-9-]+)\.teamtailor\.com", re.I)),
+    # 2026-12-06 (master brief P3): the boards scrapers/ats_extra.py polls
+    ("rippling", re.compile(r"ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]+)", re.I)),
+    ("rippling", re.compile(r"api\.rippling\.com/platform/api/ats/v\d/board/([A-Za-z0-9_-]+)", re.I)),
+    ("gem", re.compile(r"jobs\.gem\.com/([A-Za-z0-9_-]+)", re.I)),
+    ("gem", re.compile(r"api\.gem\.com/job_board/v0/([A-Za-z0-9_-]+)", re.I)),
+    ("pinpoint", re.compile(r"\b([a-z0-9-]+)\.pinpointhq\.com", re.I)),
+    ("personio", re.compile(r"\b([a-z0-9-]+)\.jobs\.personio\.(?:de|com)", re.I)),
     ("wellfound", re.compile(r"(?:wellfound\.com|angel\.co)/company/([A-Za-z0-9_-]+)", re.I)),
     ("instahyre", re.compile(r"instahyre\.com/jobs-at-([A-Za-z0-9_-]+)", re.I)),
     ("cutshort", re.compile(r"cutshort\.io/company/([A-Za-z0-9_-]+)", re.I)),

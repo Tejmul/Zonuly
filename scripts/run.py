@@ -1817,6 +1817,9 @@ def csv_make(kind: str = typer.Option("cold", help="cold | applied"),
         if not dry_run:
             out["write"] = csvout.write(plan)
         rec.absorb({"rows": len(plan.rows), "dry_run": dry_run})
+        if out.get("write", {}).get("written"):
+            # the Today page links the file (data/csv_generated/…), served by /api/csv/latest
+            rec.note(path=out["write"]["path"], batch=out["write"]["batch"])
     _echo(out)
 
 

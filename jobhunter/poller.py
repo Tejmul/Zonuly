@@ -46,7 +46,7 @@ from sqlmodel import col, select
 from jobhunter import CONFIG, fresher
 from jobhunter import normalize as norm
 from jobhunter.db import AtsBoard, Company, Job, get_session, init_db, utcnow
-from jobhunter.scrapers import ashby, careers_ats, greenhouse, lever
+from jobhunter.scrapers import ashby, ats_extra, careers_ats, greenhouse, lever
 from jobhunter.scrapers.base import RawJob, make_client
 
 log = logging.getLogger(__name__)
@@ -74,11 +74,19 @@ POLL: dict[str, tuple[str, object]] = {
     "bamboohr": ("https://{slug}.bamboohr.com/careers/list", careers_ats.parse_bamboohr),
     "breezy": ("https://{slug}.breezy.hr/json", careers_ats.parse_breezy),
 }
+# P3 (2026-12-06): Rippling, Gem, Pinpoint, Personio, Teamtailor (scrapers/ats_extra.py)
+for _a, _u in ats_extra.URLS.items():
+    POLL[_a] = (_u, ats_extra.PARSERS[_a])
 for _a in careers_ats.DISABLED_ATS:
     POLL.pop(_a, None)
+for _a in (CONFIG.get("sources") or {}).get("ats_off") or []:      # a config switch, no code deletion
+    POLL.pop(_a, None)
 
-#: providers whose list carries no description: new postings get a detail read (capped per board)
-DETAIL = {"greenhouse": greenhouse.DETAIL}
+#: answers that are XML / RSS text, not JSON
+TEXT = set(ats_extra.TEXT)
+#: providers whose list carries no description (or no pay): new postings get a detail read (capped per board)
+DETAIL = {"greenhouse": greenhouse.DETAIL, **ats_extra.DETAIL}
+DETAIL_PARSE = {"greenhouse": greenhouse.parse_job, **ats_extra.DETAIL_PARSERS}
 
 COMPLETE, UNCHANGED, ERROR, GONE, MOVED = "complete", "unchanged", "error", "gone", "moved"
 
@@ -135,7 +143,7 @@ async def read(http: httpx.AsyncClient, board: AtsBoard, name: str, *, condition
     full — otherwise a role missing from a board that never changes again would stay open forever."""
     url, parse = POLL[board.ats]
     url = url.format(slug=board.slug)
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/xml, application/rss+xml, text/xml" if board.ats in TEXT else "application/json"}
     if conditional and board.etag:
         headers["If-None-Match"] = board.etag
     if conditional and board.last_modified:
@@ -148,7 +156,7 @@ async def read(http: httpx.AsyncClient, board: AtsBoard, name: str, *, condition
     parsed = None
     if r.status_code == 200:
         try:
-            parsed = parse(r.json(), board.slug, name)
+            parsed = parse(r.text if board.ats in TEXT else r.json(), board.slug, name)
         except ValueError:
             parsed = None
     state = classify(url, r, parsed)
@@ -172,7 +180,7 @@ async def _details(http: httpx.AsyncClient, board: AtsBoard, jobs: list[RawJob],
         try:
             r = await http.get(tmpl.format(slug=board.slug, id=jid))
             if r.status_code == 200:
-                full = greenhouse.parse_job(r.json(), board.slug, name)
+                full = DETAIL_PARSE[board.ats](r.json(), board.slug, name)
                 if full:
                     full.extra.update(j.extra)
                     return full
@@ -390,8 +398,12 @@ def add_board(session, ats: str, slug: str, company_id: int | None, via: str, ti
 
 # ------------------------------------------------------------------ the poll
 
+#: P2: a board the discovery found but has not verified and named yet — never polled
+CANDIDATE = "candidate"
+
+
 def due(session, tiers: list[str] | None, now: datetime, *, everything: bool = False, limit: int | None = None) -> list[int]:
-    stmt = select(AtsBoard.id).where(col(AtsBoard.ats).in_(list(POLL)))
+    stmt = select(AtsBoard.id).where(col(AtsBoard.ats).in_(list(POLL)), AtsBoard.status != CANDIDATE)
     if not everything:
         stmt = stmt.where(or_(col(AtsBoard.next_poll_at).is_(None), AtsBoard.next_poll_at <= now))
         if tiers:

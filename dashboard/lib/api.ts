@@ -618,6 +618,166 @@ export type CommunityPayload = {
   all_topics: string[];
 };
 
+/* ---------------------------------------------------------------- P8: Today, Scrapers, Funnel,
+   Opportunities, Apply (master brief 2026-12). Every field the backend may not send yet is
+   optional, so an older API renders as "not reported" rather than breaking the page. */
+
+export type Verdict = "green" | "amber" | "red" | "grey";
+
+/** One row of scrape_run (runs.track_run): a scraper, a tick step, an export. */
+export type ScrapeRun = {
+  id: number;
+  source: string;
+  kind: string;
+  status: string;
+  tick_id: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_s: number | null;
+  fetched: number;
+  new_items: number;
+  updated_items: number;
+  admitted_companies: number;
+  unique_admitted_companies: number;
+  errors: number;
+  error_sample: string | string[] | null;
+  detail: Record<string, unknown> | null;
+};
+export type RunsPayload = { since: string; runs: ScrapeRun[] };
+
+/** Something health.py found wrong, worst first, with what to do about it. */
+export type Broken = { what: string; status: Verdict; why?: string | null; title?: string | null; fix?: string | null };
+export type PipelineCheck = { key: string; status: Verdict; title: string; fix: string | null };
+
+/** GET /api/sources/health — one verdict per source (health.py) and its 14-day series. */
+export type SourceHealth = {
+  source: string;
+  kind: string;
+  status: Verdict;
+  reasons: string[];
+  fix: string | null;
+  expected_every_h?: number | null;
+  new_24h?: number | null;
+  avg_new_per_day?: number | null;
+  error_rate?: number | null;
+  last_started_at?: string | null;
+  last_status?: string | null;
+  runs_7d?: number | null;
+  errors_7d?: number | null;
+  new_items_7d?: number | null;
+  avg_duration_s?: number | null;
+  unique_companies_7d?: number | null;
+  new_items_14d?: { day: string; new: number }[];
+};
+export type SourcesHealth = {
+  at: string;
+  overall: Verdict;
+  counts: Record<Verdict, number>;
+  broken: Broken[];
+  sources: SourceHealth[];
+  pipeline?: PipelineCheck[];
+};
+
+/** GET /api/funnel — nested company counts, each step with its drop from the one before. */
+export type FunnelStep = { key: string; label: string; count: number; provisional: string | null; drop_pct: number | null };
+export type FunnelPayload = { steps: FunnelStep[] };
+
+export type Eligibility = "india_explicit" | "worldwide" | "timezone_band" | "unknown" | "region_locked";
+export type ApplyStatus =
+  | "suggested" | "applied" | "skipped" | "not_eligible" | "referral_requested"
+  | "replied" | "interview" | "offer" | "rejected" | "closed";
+
+/** One role on the Apply page (today10.card). */
+export type ApplyCard = {
+  id: number;
+  job_id: number | null;
+  company_id: number | null;
+  status: ApplyStatus | string;
+  rank: number | null;
+  day: string | null;
+  company: string | null;
+  role: string | null;
+  location: string | null;
+  /** already formatted by the API: "$60k–$90k" or "not stated" */
+  pay: string;
+  pay_min_usd: number | null;
+  pay_max_usd: number | null;
+  pay_source: "posted" | "inferred" | null;
+  upside: boolean;
+  eligibility: Eligibility | string;
+  eligibility_why: string | null;
+  posted_at: string | null;
+  posted_days: number | null;
+  reason: string | null;
+  apply_url: string | null;
+  /** the HTTP status of the last link check; 0 = could not be checked */
+  apply_url_status: number | null;
+  closed: boolean;
+  suggested_at: string | null;
+  applied_at: string | null;
+  people_queued_at: string | null;
+  people_done_at: string | null;
+  notes: string | null;
+};
+export type ApplyPayload = { today: string; cards: ApplyCard[]; counts: Partial<Record<ApplyStatus, number>> };
+
+export type BounceRate = { reported: number; bounced: number; rate: number | null };
+
+/** GET /api/today — the Today page in one call. */
+export type TodayPayload = {
+  at: string;
+  overall: Verdict;
+  broken: Broken[];
+  source_counts: Record<Verdict, number>;
+  new_companies_24h: number;
+  roles?: { open: number; closed: number; new_today: number };
+  today10?: { cards: ApplyCard[]; counts: Partial<Record<ApplyStatus, number>> };
+  bounce_rate?: { verified?: BounceRate; found?: BounceRate } & Record<string, BounceRate | undefined>;
+  new_high_pay_companies?: { id: number; name: string; best_pay_lpa: number | null; best_pay_usd: number | null; first_seen_source: string | null; first_seen_at: string | null }[];
+  apply_list?: PipelineCheck | null;
+  csv_today?: ScrapeRun | null;
+  csv_latest?: ScrapeRun | null;
+  metrics?: Record<string, number>;
+  pipeline?: PipelineCheck[];
+};
+
+/** GET /api/opportunities — companies by the pay-first company_score (P7). */
+export type ScoreParts = {
+  P: number | null; kP: number | null;
+  C: number | null; kC: number | null;
+  R: number | null; kR: number | null;
+  G: number | null; F: number | null;
+};
+export type Opportunity = {
+  id: number;
+  name: string;
+  website: string | null;
+  score: number | null;
+  parts: ScoreParts;
+  why: {
+    pay?: { usd: number | null; k: number; upside: boolean; job_id: number | null } | string;
+    conversion?: Record<string, unknown>;
+    remote?: { label: string; why: string };
+    gate?: string;
+    [k: string]: unknown;
+  };
+  tags: string[];
+  not_employer: string | null;
+  best_role: {
+    id: number;
+    title: string;
+    url: string | null;
+    location: string | null;
+    pay_min_usd: number | null;
+    pay_max_usd: number | null;
+    pay_source: "posted" | "inferred" | null;
+    remote_policy: string | null;
+    remote_policy_why: string | null;
+    apply_score: number | null;
+  } | null;
+};
+export type OpportunitiesPayload = { version: string; companies: Opportunity[] };
+
 export type Task = {
   id: string;
   name: string;

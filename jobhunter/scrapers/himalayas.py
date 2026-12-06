@@ -78,7 +78,8 @@ def keep(j: dict) -> bool:
 def to_raw(j: dict) -> RawJob | None:
     """Convert a Himalayas job JSON into a remote RawJob for ingestion; None without title/company/URL."""
     title, company = (j.get("title") or "").strip(), (j.get("companyName") or "").strip()
-    url = j.get("guid") or j.get("applicationLink")
+    # P3: apply through the employer's own link; the Himalayas page is kept as the credit
+    url = j.get("applicationLink") or j.get("guid")
     if not (title and company and url):
         return None
     where = [str(x) for x in (j.get("locationRestrictions") or [])]
@@ -89,15 +90,18 @@ def to_raw(j: dict) -> RawJob | None:
                   description=html_to_text(j.get("description") or j.get("excerpt")),
                   posted_at=parse_ts(j.get("pubDate")), salary_raw=salary,
                   extra={"himalayas_company": j.get("companySlug"), "seniority": j.get("seniority"),
-                         "employment": j.get("employmentType")})
+                         "employment": j.get("employmentType"),
+                         "credit": "Himalayas (himalayas.app)", "via": j.get("guid")})
 
 
 # ZONULY ▸ himalayas scraping · scraping ▸ scraping · data ingestion ▸ himalayas._query(): Page through Himalayas job search results open to India for one query. Network call.
-async def _query(http: httpx.AsyncClient, q: str) -> list[dict]:
-    """Page through Himalayas job search results open to India for one query. Network call."""
+async def _query(http: httpx.AsyncClient, q: str, scope: dict | None = None, pages: int | None = None) -> list[dict]:
+    """Page through Himalayas job search results for one query in one scope (default: open to India).
+    Search has no cursor (the API says so: cursors are on the /jobs/api browse feed only), so it pages.
+    Network call."""
     out: list[dict] = []
-    for page in range(1, MAX_PAGES + 1):
-        data = await get_json(http, SEARCH, params={"q": q, "country": "India", "page": page})
+    for page in range(1, (pages or MAX_PAGES) + 1):
+        data = await get_json(http, SEARCH, params={"q": q, **(scope or {"country": "India"}), "page": page})
         jobs = (data or {}).get("jobs") or []
         out.extend(jobs)
         if len(jobs) < 20:
@@ -106,20 +110,35 @@ async def _query(http: httpx.AsyncClient, q: str) -> list[dict]:
     return out
 
 
+#: master brief P3 (2026-12-06): besides country=India, the worldwide list and the UTC+5:30 timezone list.
+#: A timezone match is not a country match (on 2026-12-06 the first timezone=5.5 hits named 79 countries,
+#: India not among them), so rows from those scopes keep only an empty or India-naming country list.
+SCOPES: list[tuple[dict, int]] = [({"country": "India"}, MAX_PAGES),
+                                  ({"worldwide": "true"}, int(_OPTS.get("worldwide_pages", 5))),
+                                  ({"timezone": "5.5"}, int(_OPTS.get("timezone_pages", 3)))]
+
+
+def open_to_india(j: dict) -> bool:
+    """The posting's own country list is empty (worldwide) or names India."""
+    where = [str(x).lower() for x in (j.get("locationRestrictions") or [])]
+    return not where or "india" in where
+
+
 # ZONULY ▸ himalayas scraping · scraping · filtering · dedup · remote from india ▸ scraping · data ingestion ▸ himalayas.fetch(): Scrape Himalayas for remote jobs open to India across all queries, filtered and dedup by…
 async def fetch(http: httpx.AsyncClient, companies: list[dict] | None = None) -> list[RawJob]:
     """Scrape Himalayas for remote jobs open to India across all queries, filtered and dedup by URL.
     Returns RawJob rows for the ingestion pipeline. Network call."""
     seen: dict[str, RawJob] = {}
     read = 0
-    for q in QUERIES:
-        for j in await _query(http, q):
-            read += 1
-            url = j.get("guid") or j.get("applicationLink")
-            if not url or url in seen or not keep(j):
-                continue
-            raw = to_raw(j)
-            if raw:
-                seen[url] = raw
+    for scope, pages in SCOPES:
+        for q in QUERIES:
+            for j in await _query(http, q, scope, pages):
+                read += 1
+                url = j.get("applicationLink") or j.get("guid")
+                if not url or url in seen or not keep(j) or not open_to_india(j):
+                    continue
+                raw = to_raw(j)
+                if raw:
+                    seen[url] = raw
     log.info("himalayas: %d read, %d kept (open to India, full-time, not senior, pay ok)", read, len(seen))
     return list(seen.values())

@@ -36,6 +36,13 @@ PROBES = {
     "lever": "https://api.lever.co/v0/postings/{slug}?mode=json",
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{slug}",
 }
+#: 2026-12-06 (master brief P2.7): probed only by the weekly index discovery (index_discover.seed_names),
+#: on the likeliest slugs — the tick's probe stays on the three above
+EXTRA_PROBES = {
+    "workable": "https://apply.workable.com/api/v1/widget/accounts/{slug}",
+    "gem": "https://api.gem.com/job_board/v0/{slug}/job_posts/",
+    "rippling": "https://api.rippling.com/platform/api/ats/v2/board/{slug}/jobs?page=0&pageSize=1000",
+}
 
 
 # ZONULY ▸ scraping · data ingestion ▸ scraping · data ingestion · ats discovery ▸ discover.slug_candidates(): Plausible board tokens for a company, most likely first.
@@ -82,7 +89,7 @@ HIT, MISS, ERROR = "hit", "miss", "error"
 # ZONULY ▸ scraping · data ingestion ▸ scraping · data ingestion · ats discovery ▸ discover.probe_status(): (HIT|MISS|ERROR, (ats, slug, job_count) on a hit, the error on an ERROR).
 async def probe_status(http: httpx.AsyncClient, ats: str, slug: str) -> tuple[str, tuple[str, str, int] | None, str | None]:
     """(HIT|MISS|ERROR, (ats, slug, job_count) on a hit, the error on an ERROR)."""
-    url = PROBES[ats].format(slug=slug)
+    url = (PROBES.get(ats) or EXTRA_PROBES[ats]).format(slug=slug)
     try:
         r = await http.get(url)
     except Exception as e:  # noqa: BLE001 — a network failure is retryable, not a miss
@@ -100,7 +107,7 @@ async def probe_status(http: httpx.AsyncClient, ats: str, slug: str) -> tuple[st
     except Exception as e:  # noqa: BLE001
         log.warning("ats probe %s/%s: body is not JSON (%s)", ats, slug, type(e).__name__)
         return ERROR, None, "unparseable body"
-    jobs = data if isinstance(data, list) else (data.get("jobs") or [])
+    jobs = data if isinstance(data, list) else (data.get("jobs") or data.get("items") or [])
     if not isinstance(jobs, list) or not jobs:
         return MISS, None, None
     return HIT, (ats, slug, len(jobs)), None
@@ -148,3 +155,16 @@ async def find_ats(
     """Probe every (ats, slug) combination; return the board with the most jobs."""
     hit, _ = await find_ats_status(http, name, website, hint=hint)
     return hit
+
+
+async def find_ats_wide(http: httpx.AsyncClient, name: str, website: str | None = None,
+                        *, extra_slugs: int = 3) -> tuple[tuple[str, str, int] | None, int]:
+    """P2.7: the three usual providers on every slug form, plus Workable, Gem and Rippling on the
+    likeliest `extra_slugs`; the BUSIEST board wins when several answer (a stale second board is common)."""
+    slugs = slug_candidates(name, website)
+    calls = [probe_status(http, a, s) for a in PROBES for s in slugs]
+    calls += [probe_status(http, a, s) for a in EXTRA_PROBES for s in slugs[:extra_slugs]]
+    results = await gather_limited(calls, limit=6)
+    hits = [r[1] for r in results if r and r[0] == HIT]
+    errors = sum(1 for r in results if not r or r[0] == ERROR)
+    return (max(hits, key=lambda h: h[2]) if hits else None), errors

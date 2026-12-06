@@ -38,6 +38,11 @@ REGISTRY: dict[str, str] = {
     "agent_reach": "jobhunter.scrapers.agent_reach",   # 2026-12-02: LinkedIn public jobs via Agent Reach, beside the rest
     "cutshort": "jobhunter.scrapers.cutshort",
     "instahyre": "jobhunter.scrapers.instahyre",
+    # 2026-12-06 (master brief P3): the remote feeds of feeds.fast — "module:function" when one file holds several
+    "jobicy": "jobhunter.scrapers.feeds_extra:fetch_jobicy",
+    "arbeitnow": "jobhunter.scrapers.feeds_extra:fetch_arbeitnow",
+    "remotive": "jobhunter.scrapers.feeds_extra:fetch_remotive",
+    "workable_search": "jobhunter.scrapers.feeds_extra:fetch_workable",
 }
 
 
@@ -49,8 +54,9 @@ def get_fetcher(name: str) -> Callable[..., Any] | None:
     if not path:
         log.warning("unknown scraper: %s", name)
         return None
+    path, _, attr = path.partition(":")
     try:
-        return importlib.import_module(path).fetch
+        return getattr(importlib.import_module(path), attr or "fetch")
     except Exception as e:  # noqa: BLE001 — e.g. Playwright not installed
         log.warning("scraper %s unavailable: %s", name, e)
         return None

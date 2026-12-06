@@ -311,11 +311,12 @@ def full_scrape_if_due() -> dict:
 def board_refresh() -> dict:
     """`poll.warm` (schedule job, P0.6): the full refresh of every known board, outside the free tick.
     Stamps the same day key, so a tick with full_scrape switched back on does not repeat it."""
-    from jobhunter import pipeline
+    from jobhunter import feeds, pipeline
     from jobhunter.db import checkpoint, get_session, init_db, set_setting
 
     init_db()
-    out = pipeline.scrape().as_dict()
+    names = feeds.slow_sources()            # P3: the fast feeds have a job of their own (feeds.fast)
+    out = pipeline.scrape(names).as_dict() if names is None or names else {"skipped": "no slow source on"}
     with get_session() as session:
         set_setting(session, FULL_SCRAPE_KEY, datetime.now().strftime("%Y-%m-%d"))
         session.commit()
@@ -325,7 +326,8 @@ def board_refresh() -> dict:
 
 def nightly_refresh() -> dict:
     """`poll.warm` (01:00 IST): the full read of every feed and listed board (board_refresh), then the
-    warm-tier ATS boards (poller) with what is left of the job's budget. P3 moves the feeds to feeds.fast."""
+    warm-tier ATS boards (poller) with what is left of the job's budget. Since P3 the fast feeds are read by
+    feeds.fast, not here (feeds.slow_sources)."""
     from jobhunter import poller, schedule
 
     t0 = time.time()
@@ -484,8 +486,11 @@ def _company_steps() -> list[tuple[str, object]]:
     """The company work, as (name, callable) — run in rotation inside the companies share."""
     from jobhunter import enrich, harvest, hiring_verify
 
+    from jobhunter import feeds
+
     steps: list[tuple[str, object]] = [
-        ("funding_rss", harvest.admit_funding_rss),
+        # P3: once schedule job funding.rss is on, it reads these feeds hourly and the tick does not
+        *([] if feeds.job_on("funding.rss") else [("funding_rss", harvest.admit_funding_rss)]),
         # 2026-12-06 (P0.6): a time budget, like revalidate / verify — 120 website look-ups through a slow
         # search backend held the first hand-run tick for 25+ minutes
         ("websites", lambda: enrich.find_websites(limit=L["websites"], keyless=True,
