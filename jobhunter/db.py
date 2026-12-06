@@ -965,10 +965,18 @@ engine = create_engine(
 # writers still queue. The mode is stored in the file, so setting it once sticks; the
 # public snapshot is cut back to a plain journal by scripts/make_demo_db.py.
 # ZONULY ▸ storage · database models and write guards ▸ storage · database models and write guards ▸ db._sqlite_pragmas(): SQLAlchemy connect listener: switch each new SQLite connection to WAL with synchronous=NORMAL.
+#: the public, read-only instance (ZONULY_PUBLIC=1) keeps SQLite's temporary tables and sorts in memory
+PUBLIC_TEMP_IN_MEMORY = os.environ.get("ZONULY_PUBLIC", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 @event.listens_for(engine, "connect")
 def _sqlite_pragmas(dbapi_conn, _record) -> None:
     """SQLAlchemy connect listener: switch each new SQLite connection to WAL with synchronous=NORMAL."""
     cur = dbapi_conn.cursor()
+    if PUBLIC_TEMP_IN_MEMORY:
+        # 2026-12-06: the hosted instance unpacks the snapshot into a small /tmp, and a big sort's temp file
+        # went there too — "database or disk is full" on /api/upskill. Its sorts stay in RAM (2 GB).
+        cur.execute("PRAGMA temp_store=MEMORY")
     try:
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA synchronous=NORMAL")
