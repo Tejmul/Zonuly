@@ -86,10 +86,11 @@ def test_verified_and_found_addresses(s):
     proved = _contact(email="asha.dev@acme.dev", email_status="real", email_source="provider",
                       email_proof_url="https://x", linkedin="https://linkedin.com/in/asha")
     assert csvout.address_of(proved, include_found=False) == ("asha.dev@acme.dev", "verified")
-    found = _contact(email_unverified="hello.asha@acme.dev", email_source="github", email_proof_url="https://gh/c",
-                     email_status="fake:not-proved")
+    found = _contact(email_unverified="asha.codes@acme.dev", email_source="github", email_proof_url="https://gh/c",
+                     email_status="fake:not-proved", affiliation="likely-current",
+                     last_commit_at=datetime.utcnow() - timedelta(days=40))
     assert csvout.address_of(found, include_found=False) is None            # checkpoint B: off until his OK
-    assert csvout.address_of(found, include_found=True) == ("hello.asha@acme.dev", "found")
+    assert csvout.address_of(found, include_found=True) == ("asha.codes@acme.dev", "found")
     inbox = _contact(email_unverified="team@acme.dev", email_source="page", email_proof_url="https://p",
                      email_status="fake:inbox")
     assert csvout.address_of(inbox, include_found=True) is None
@@ -187,8 +188,11 @@ def test_import_results_marks_sent_and_takes_a_bounce_off(tmp_path, monkeypatch)
         assert s.exec(select(EmailRemoved).where(EmailRemoved.address == "hello.ravi@acme.dev")).first()
         assert s.get(Application, 1).status == "referral_requested"
         rates = metrics.bounce_rate_by_status(s)
-        assert rates["verified"] == {"reported": 1, "bounced": 0, "rate": 0.0}
-        assert rates["found"] == {"reported": 1, "bounced": 1, "rate": 1.0}
+        assert rates["verified"] == {"reported": 1, "bounced": 0, "rate": 0.0, "level": "ok"}
+        assert rates["found"] == {"reported": 1, "bounced": 1, "rate": 1.0, "level": "red"}
+        n = metrics.last_reported_batch(s)
+        assert n is not None and metrics.bounce_rate_by_status(s, n)["found"]["bounced"] == 1
+        assert metrics.bounce_rate_by_status(s, n + 1)["found"]["rate"] is None
     assert (tmp_path / "merge_sent").exists()
 
 
@@ -208,3 +212,82 @@ def test_a_dry_run_import_writes_nothing(tmp_path, monkeypatch):
     with Session(eng) as s:
         assert s.get(Contact, cid).mailed_by_tejmul_at is None
     assert not (tmp_path / "merge_sent").exists()
+
+
+# ------------------------------------------------------------------ found-row filters (Tejmul, 2026-12-06)
+
+def _found(**kw):
+    base = dict(email_unverified="asha.dev@acme.dev", email_source="page", email_proof_url="https://acme.dev/team",
+                email_status="fake:not-proved", affiliation="verified-current", email_kind="company")
+    base.update(kw)
+    return _contact(**base)
+
+
+def test_a_clean_found_address_passes():
+    assert csvout.address_of(_found(), include_found=True) == ("asha.dev@acme.dev", "found")
+
+
+def test_github_noreply_is_never_a_row():
+    c = _found(email_unverified="123+asha@users.noreply.github.com", email_source="github",
+               last_commit_at=datetime.utcnow())
+    assert csvout.address_of(c, include_found=True) is None
+    assert csvout.found_problem(c) == "github noreply"
+
+
+@pytest.mark.parametrize("box", ["info", "hello", "hr", "careers", "jobs", "support", "contact", "admin", "team",
+                                 "Careers.India", "jobs+eng"])
+def test_shared_inboxes_are_never_a_row(box):
+    c = _found(email_unverified=f"{box}@acme.dev", email_kind="other")
+    assert csvout.found_problem(c) == "shared inbox"
+    assert csvout.address_of(c, include_found=True) is None
+
+
+def test_a_github_address_needs_a_commit_inside_18_months():
+    now = datetime(2026, 12, 6)
+    fresh = _found(email_source="github", last_commit_at=now - timedelta(days=500))
+    stale = _found(email_source="github", last_commit_at=now - timedelta(days=560))
+    never = _found(email_source="github", last_commit_at=None)
+    assert csvout.found_problem(fresh, now) is None
+    assert csvout.found_problem(stale, now) == "github, last commit over 18 months ago"
+    assert csvout.found_problem(never, now) == "github, last commit over 18 months ago"
+
+
+@pytest.mark.parametrize("aff,ok", [("verified-current", True), ("likely-current", True), ("unconfirmed", False),
+                                    ("generic", False), (None, False)])
+def test_the_affiliation_check_must_say_they_still_work_there(aff, ok):
+    assert (csvout.address_of(_found(affiliation=aff), include_found=True) is not None) is ok
+
+
+def test_never_guessed_and_pattern_made_blocks_stay():
+    shaped = _found(email_unverified="asha.rao@acme.dev")                 # first.last of her own name
+    guessed = _found(confidence="pattern-guessed", source="pattern")
+    assert csvout.address_of(shaped, include_found=True) is None
+    assert csvout.address_of(guessed, include_found=True) is None
+
+
+def test_company_domain_is_recognised():
+    co = Company(name="Acme", website="https://www.acme.dev/about")
+    assert csvout.company_domain("asha.dev@acme.dev", co)
+    assert csvout.company_domain("asha@eng.acme.dev", co)
+    assert not csvout.company_domain("asha.dev@gmail.com", co)
+
+
+def test_a_company_domain_address_beats_a_personal_one_for_the_same_person():
+    co = Company(name="Acme", website="https://acme.dev")
+    personal = _found(id=1, email_unverified="ashar99@gmail.com", email_kind="personal", referral_rank=9)
+    work = _found(id=2, email_unverified="asha.dev@acme.dev", email_kind="company", referral_rank=1)
+    other = _found(id=3, name="Ravi Kumar", email_unverified="ravi.dev@acme.dev")
+    rows, dropped = csvout.one_per_person([(personal, ("ashar99@gmail.com", "found")),
+                                           (work, ("asha.dev@acme.dev", "found")),
+                                           (other, ("ravi.dev@acme.dev", "found"))], co)
+    assert dropped == 1
+    assert [a for _p, (a, _s) in rows].count("asha.dev@acme.dev") == 1
+    assert "ashar99@gmail.com" not in [a for _p, (a, _s) in rows]
+
+
+@pytest.mark.parametrize("rate,level", [(None, None), (0.0, "ok"), (0.03, "ok"), (0.031, "amber"), (0.05, "amber"),
+                                        (0.051, "red")])
+def test_bounce_levels_amber_over_3_red_over_5(rate, level):
+    from jobhunter import metrics
+
+    assert metrics.bounce_level(rate) == level

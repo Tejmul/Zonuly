@@ -65,6 +65,15 @@ for the visual.
   from it or mail to it was delivered (`email_proof.name_shaped`, `db.address_delivered`). Every stored
   address carries `email_source` (page | github | provider | replied) + `email_proof_url`; removed
   addresses sit in `email_removed`, which is also the blocklist; SQLite triggers enforce both.
+  **Since 2026-12-06 found addresses go in the CSV** (master brief P4, checkpoint B, his OK: *"Yes to found
+  addresses in the CSV … Keep the never-guessed and pattern-made blocks"*; `csv.include_found: true`). A
+  `contact.email_unverified` with a real `email_source` + proof URL, not `looks_guessed` / `name_shaped`, is
+  exported as `Email Status = found` only when `csvout.found_problem` passes: no users.noreply.github.com,
+  no GitHub address whose latest commit is over 18 months old, no shared inbox (info, hello, hr, careers,
+  jobs, support, contact, admin, team …), and the affiliation check says verified-current / likely-current;
+  a company-domain address beats a personal one for the same person; email-validator (syntax + MX) last.
+  No trigger changed: the proof triggers never blocked export. The Today page shows the last batch's
+  bounce rate, verified vs found (amber > 3 %, red > 5 %).
 - **Focus: remote first, India second** (2026-11-13, `focus.remote_first` in config.yaml; was Bengaluru +
   Hyderabad only since 10-31). *"in India getting 50 lpa is tough while … in remote it may be around 50k $"*.
   A remote target (`jobhunter/remote.py`) is a company with a posting he can do **remotely from India**

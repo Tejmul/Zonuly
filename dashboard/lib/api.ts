@@ -721,7 +721,7 @@ export type ApplyCard = {
 };
 export type ApplyPayload = { today: string; cards: ApplyCard[]; counts: Partial<Record<ApplyStatus, number>> };
 
-export type BounceRate = { reported: number; bounced: number; rate: number | null };
+export type BounceRate = { reported: number; bounced: number; rate: number | null; level?: "ok" | "amber" | "red" | null };
 
 /** GET /api/today — the Today page in one call. */
 export type TodayPayload = {
@@ -733,6 +733,9 @@ export type TodayPayload = {
   roles?: { open: number; closed: number; new_today: number };
   today10?: { cards: ApplyCard[]; counts: Partial<Record<ApplyStatus, number>> };
   bounce_rate?: { verified?: BounceRate; found?: BounceRate } & Record<string, BounceRate | undefined>;
+  /** the batch the bounce rate is for: the newest CSV with imported n8n results ("CSV7"), or null */
+  bounce_batch?: string | null;
+  bounce_rate_all?: { verified?: BounceRate; found?: BounceRate } & Record<string, BounceRate | undefined>;
   new_high_pay_companies?: { id: number; name: string; best_pay_lpa: number | null; best_pay_usd: number | null; first_seen_source: string | null; first_seen_at: string | null }[];
   apply_list?: PipelineCheck | null;
   csv_today?: ScrapeRun | null;
