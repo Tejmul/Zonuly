@@ -251,3 +251,39 @@ def test_formd_refuses_without_a_contact_email(monkeypatch):
     assert sec_formd.user_agent() == "ZoNuLy/1.0 ops@example.com"
     from jobhunter import schedule
     assert schedule.RUNNERS["funding.formd"] == "jobhunter.feeds:run_formd"
+
+
+def test_verify_holds_no_session_while_it_reads_the_network(eng, monkeypatch):
+    """2026-12-06: 40 sessions held across network awaits exhausted the pool (15) and killed the run."""
+    import asyncio
+
+    with Session(eng) as s:
+        for i in range(60):
+            s.add(AtsBoard(ats="greenhouse", slug=f"co{i}", status=poller.CANDIDATE))
+        s.commit()
+        ids = [b.id for b in s.exec(select(AtsBoard)).all()]
+    open_now = {"n": 0, "max_during_read": 0}
+
+    class Counted:
+        def __init__(self):
+            self.s = Session(eng)
+
+        def __enter__(self):
+            open_now["n"] += 1
+            return self.s.__enter__()
+
+        def __exit__(self, *a):
+            open_now["n"] -= 1
+            return self.s.__exit__(*a)
+
+    async def read(http, b, slug, conditional=False):
+        open_now["max_during_read"] = max(open_now["max_during_read"], open_now["n"])
+        await asyncio.sleep(0)
+        return poller.Snapshot(state=poller.GONE, http_status=404, why="404") if hasattr(poller, "Snapshot") \
+            else type("S", (), {"state": poller.GONE, "http_status": 404, "why": "404"})()
+
+    monkeypatch.setattr(d, "get_session", Counted)
+    monkeypatch.setattr(poller, "read", read)
+    out = asyncio.run(d._verify(ids, deadline=1e12))
+    assert out["checked"] == 60 and out["dead"] == 60
+    assert open_now["max_during_read"] == 0
