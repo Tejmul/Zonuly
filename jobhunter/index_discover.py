@@ -392,13 +392,16 @@ async def _verify(ids: list[int], deadline: float) -> dict:
     ok_ids: list[int] = []
     async with make_client() as http:
         async def one(bid: int):
+            # 2026-12-06: the first run held a session across these awaits — 40 at once against a pool of
+            # 15, and the run died on "QueuePool limit reached". Read the row, close, then go to the network.
             with get_session() as s:
                 b = s.get(AtsBoard, bid)
                 if b is None or b.status != poller.CANDIDATE:
                     return None
-                snap = await poller.read(http, b, b.slug, conditional=False)
-                name = await board_name(http, b.ats, b.slug) if snap.state == poller.COMPLETE else None
-                return bid, snap, name
+                s.expunge(b)
+            snap = await poller.read(http, b, b.slug, conditional=False)
+            name = await board_name(http, b.ats, b.slug) if snap.state == poller.COMPLETE else None
+            return bid, snap, name
 
         for i in range(0, len(ids), 40):
             if time.monotonic() > deadline:
@@ -577,8 +580,12 @@ def run(budget_s: int = 3 * 3600, *, commoncrawl: bool = True) -> dict:
         out["names"] = seed_names(found, budget_s=left(0.3))
         rec.absorb(out["names"])
     with runs.track_run("index.verify", kind="discover") as rec:
-        out["verify"] = verify(budget_s=left(0.95))
-        rec.absorb({k: v for k, v in out["verify"].items() if k != "poll"})
+        try:
+            out["verify"] = verify(budget_s=left(0.95))
+            rec.absorb({k: v for k, v in out["verify"].items() if k != "poll"})
+        except Exception as e:  # noqa: BLE001 — what was verified is committed batch by batch; report anyway
+            out["verify"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+            rec.fail(e)
     out["report"] = report()
     out["seconds"] = round(time.monotonic() - t0)
     log.info("index_discover: %s", {k: v for k, v in out.items() if k != "report"})
