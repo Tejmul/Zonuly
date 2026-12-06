@@ -566,6 +566,18 @@ tools:
 
 # ------------------------------------------------------------------ features: every idea any draft proposed, and its fate
 features:
+  # ---- social discovery (P9, 2026-12-06)
+  - id: feature:social-discovery
+    label: Social discovery — Bluesky, Mastodon, HN posts become social_signal leads (P9)
+    status: partial
+    summary: >
+      Table social_signal; jobhunter/social.py (ingest, dedupe on post_uri, classify_pending);
+      research/company_resolver.py (ATS link → bio → mention → search); classifiers/social_rules.py
+      (free prefilter, >90% dropped) + social_post_llm.py (OpenRouter :free, Pydantic, rules fallback).
+      Sources (PR #41): scrapers/social/bluesky_jetstream.py (launchd KeepAlive, memory guard, cursor
+      resume), mastodon_tags.py (4 servers, every 45 min), hn_hiring.run_social (thread + daily search,
+      every 6 h), x_api_official.py (off, caps). Still to build: the hand-off P9.5 (signal → board,
+      hot tier, Today's "seen on" tag) and the P9.7 source report.
   # ---- the decision brain (built 2026-10-23)
   - id: feature:decision-brain
     label: The decision brain — P(offer) per Bengaluru / Hyderabad company, a 100 + 15 shortlist, one company a day
@@ -2178,6 +2190,11 @@ decisions:
     label: D22 — Upgrade brief (6 Dec 2026) — global remote, pay first, no visa work, ZoNuLy ends at a clean CSV, apply first then ask for a referral
     summary: Tejmul's brief (system docs/UPGRADE-BRIEF-2026-12.md), ready by ~5 Jan 2027. Scope is any country that can hire someone living in India; pay target $50K/yr, floor ~$24K, $100K+ India-eligible = upside; no H-1B/LCA/visa features and sponsorship out of scoring; ZoNuLy does not send mail (his n8n does) — its job ends at a never-duplicated CSV; suggest roles to apply to, then find referrers at companies he applied to. India lane kept as a switch (his answer 2026-12-06). CSV columns — he will say when he wants a CSV. Built one work package at a time with his approval; WP2 (observability) approved and built 2026-12-06. Reacher address check switched off in the tick (port 25 blocked).
     adopts: [feature:scrape-run-observability]
+    recorded_in: arch:plan-v3
+  - id: decision:d23-social-brief-2026-12
+    label: D23 — Social discovery (P9, 6 Dec 2026) — a social post is a lead, never a job; X official API only, never cookies
+    summary: Tejmul's P9 brief (system docs/SOCIAL-BRIEF-2026-12.md), his approval for P9.1–P9.8. Free public sources first (Bluesky Jetstream, Mastodon public tags, HN Algolia); the official X API is built and off (checkpoint A, paid); logged-in X search removed and doctor fails while X cookies sit in .env (checkpoint E before deleting them). A post can admit a company and heat its board; only a polled, classified role reaches Today's 10 or the CSV.
+    adopts: [feature:social-discovery]
     recorded_in: arch:plan-v3
 
 # ------------------------------------------------------------------ gaps, in build order (FINAL-PLAN §10–11)

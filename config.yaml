@@ -1428,6 +1428,7 @@ research:
   x_min_gap_seconds: 30
   backends:
     web_search:
+    - yahoo         # 2026-12-06: keyless, Yahoo's public results page — the only engine still returning LinkedIn profiles that day
     - jina-ddg      # 2026-10-07: keyless, through Agent Reach's page reader; Exa MCP was 429 on 44/44
     - jina-startpage   # 2026-10-13: Google's results via Startpage, read by Jina — DDG bot-checks Jina at times
     - exa-mcp
