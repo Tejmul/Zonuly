@@ -577,3 +577,49 @@ export function Delta({ now, before, unit = "this week" }: { now: number; before
     </span>
   );
 }
+
+/* ------------------------------------------------------------------ spark */
+
+/** A row-sized series (2026-12-06, P8 Scrapers): one column per day, the same ink step for
+ *  every column, the last day a shade darker because it is still filling. Zero is a hairline
+ *  on the baseline, so "nothing that day" reads as nothing, not as a missing chart. The
+ *  numbers are in the title and the aria-label; the marks are a glance, never the only way in. */
+export function Spark({
+  values,
+  labels,
+  ariaLabel,
+  width = 112,
+  height = 24,
+}: {
+  values: number[];
+  labels?: string[];
+  ariaLabel: string;
+  width?: number;
+  height?: number;
+}) {
+  if (!values.length) return <span className="text-[11px] text-ink-3">—</span>;
+  const max = Math.max(1, ...values);
+  const gap = 2;
+  const w = Math.max(1, (width - gap * (values.length - 1)) / values.length);
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={ariaLabel} className="block">
+      <line x1={0} x2={width} y1={height - 0.5} y2={height - 0.5} stroke="var(--grid)" strokeWidth={1} />
+      {values.map((v, i) => {
+        const h = v > 0 ? Math.max(2, (v / max) * (height - 1)) : 0;
+        return (
+          <rect
+            key={i}
+            x={i * (w + gap)}
+            y={height - h}
+            width={w}
+            height={h}
+            rx={1}
+            fill={i === values.length - 1 ? "var(--data-1)" : "var(--data-3)"}
+          >
+            <title>{`${labels?.[i] ?? `day ${i + 1}`}: ${nf.format(v)}`}</title>
+          </rect>
+        );
+      })}
+    </svg>
+  );
+}

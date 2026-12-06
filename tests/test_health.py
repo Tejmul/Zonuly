@@ -184,9 +184,10 @@ def test_the_funnel_is_nested_and_shows_drop_off(engine):
         steps = {x["key"]: x for x in metrics.funnel(s)}
     counts = [x["count"] for x in steps.values()]
     assert counts == sorted(counts, reverse=True)                              # each a subset of the last
-    assert steps["discovered"]["count"] == 3 and steps["filled"]["count"] == 2
-    assert steps["fresher_role"]["count"] == 1 and steps["proved_contact"]["count"] == 1
-    assert steps["filled"]["drop_pct"] == pytest.approx(33.3)
+    assert steps["discovered"]["count"] == 3 and steps["live_board"]["count"] == 2
+    assert steps["eng_role"]["count"] == 2 and steps["fresher_role"]["count"] == 1
+    assert steps["india_eligible"]["count"] == 1 and steps["proved_contact"]["count"] == 1
+    assert steps["live_board"]["drop_pct"] == pytest.approx(33.3)
     assert steps["india_eligible"]["provisional"]
 
 

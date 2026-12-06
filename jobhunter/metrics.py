@@ -269,7 +269,8 @@ def last_export(session, since=None):
     """The newest export run that wrote a file (scrape_run kind=export, not skipped), or None."""
     from jobhunter.db import ScrapeRun
 
-    q = select(ScrapeRun).where(ScrapeRun.kind == "export", col(ScrapeRun.status).in_(("ok", "partial")))
+    q = select(ScrapeRun).where(ScrapeRun.kind == "export", col(ScrapeRun.status).in_(("ok", "partial")),
+                                ScrapeRun.source != "csv.import_results")      # reading results writes no file
     if since is not None:
         q = q.where(col(ScrapeRun.started_at) >= since)
     return session.exec(q.order_by(col(ScrapeRun.started_at).desc()).limit(1)).first()
@@ -317,55 +318,52 @@ def new_high_pay_companies(session, since, limit: int = 20) -> list[dict]:
 #: (key, label, provisional note) — provisional steps change definition when WP4 / WP6 land.
 FUNNEL_STEPS = (
     ("discovered", "Discovered", None),
-    ("filled", "Filled (website + description)", None),
-    ("scored", "Scored", None),
-    ("fresher_role", "Fresher engineering role open", None),
-    ("india_eligible", "Can hire from India", "until WP4: a fresher role remote-from-India, or a Bengaluru/Hyderabad company"),
-    ("pay_ok", "Pay ≥ floor", "until WP4: a stated band ≥ the floor, or the India ₹20 LPA proof"),
-    ("proved_contact", "Proved contact", None),
-    ("in_csv", "In a CSV batch", None),
-    ("applied", "Applied", "until WP6: a role marked applied (job.status)"),
-    ("referral_asked", "Referral asked", "someone there was mailed, by the pipeline or by Tejmul"),
+    ("live_board", "Live board", "a board the freshness poll read complete (ats_board live), or open roles from a feed"),
+    ("eng_role", "Open engineering role", None),
+    ("fresher_role", "Fresher role open", None),
+    ("india_eligible", "Can hire from India", "remote_policy india_explicit or worldwide"),
+    ("pay_ok", "Pay ok", "a fresher India-eligible role whose pay is at or above the floor, or not stated"),
+    ("proved_contact", "Has a contact", "a person with a proved address"),
+    ("in_csv", "In a CSV", None),
+    ("applied", "Applied", "Today's 10 → Applied (application table)"),
+    ("referral_asked", "Referral asked", "an applied CSV row he sent, or anyone there mailed"),
 )
 
 
 def funnel(session) -> list[dict]:
-    """The pipeline as nested company sets, each step a subset of the one before:
-    discovered → filled → scored → fresher role open → India-eligible → pay ≥ floor → proved contact
-    → in a CSV → applied → referral asked. Each step: count and the drop-off from the step before."""
-    from jobhunter import fresher, india, normalize
-    from jobhunter.db import Company, CsvBatchContact, Email, Job
+    """The pipeline as nested company sets, each step a subset of the one before (master brief P8):
+    discovered → live board → open engineering role → fresher → India-eligible → pay ok → has contact →
+    in a CSV → applied → referral asked. Each step: count and the drop-off from the step before."""
+    from jobhunter import fresher
+    from jobhunter import pay as paymod
+    from jobhunter import remote_policy as rp
+    from jobhunter.db import Application, AtsBoard, Company, CsvBatchContact, Email, Job
 
-    focus = {"bengaluru", "bangalore", "hyderabad"}
     cos = {c.id: c for c in session.exec(select(Company)).all()}
-    tracked = {i for i, c in cos.items() if is_tracked(c)}
     steps: dict[str, set[int]] = {"discovered": set(cos)}
-    steps["filled"] = {i for i in tracked if (cos[i].website or "").strip() and (cos[i].description or "").strip()}
-    steps["scored"] = {i for i in steps["filled"] if cos[i].priority_score is not None}
-    jobs = session.exec(select(Job).where(Job.fresher == "fresher", col(Job.company_id).in_(steps["scored"]))).all()
-    elig = [j for j in jobs if fresher.eligible(j) and j.status != "ignored"]
-    steps["fresher_role"] = {j.company_id for j in elig}
-    remote = {j.company_id for j in elig if normalize.remote_from_india(j.location, j.description)}
-    steps["india_eligible"] = {i for i in steps["fresher_role"]
-                               if i in remote or (cos[i].city or "").strip().lower() in focus}
-    floor = _pay_floor_lpa()
-    best: dict[int, float] = {}
-    for j in elig:
-        if j.salary_max_lpa:
-            best[j.company_id] = max(best.get(j.company_id, 0.0), float(j.salary_max_lpa))
-    steps["pay_ok"] = {i for i in steps["india_eligible"]
-                       if best.get(i, 0.0) >= floor
-                       or ((cos[i].city or "").strip().lower() in focus and india.pay_proved(cos[i])[0])}
-    with_addr = set(address_counts_by_company(session))
-    steps["proved_contact"] = steps["pay_ok"] & with_addr
-    batched = set(session.exec(select(Contact.company_id).join(
+    open_jobs = session.exec(select(Job).where(_job_is_open(), col(Job.company_id).is_not(None))).all()
+    live = set(session.exec(select(AtsBoard.company_id).where(AtsBoard.status == "live")).all())
+    steps["live_board"] = steps["discovered"] & (live | {j.company_id for j in open_jobs})
+    eng = [j for j in open_jobs if j.company_id in steps["live_board"] and fresher.engineering_title(j.title)
+           and not j.title_issue]
+    steps["eng_role"] = {j.company_id for j in eng}
+    fr = [j for j in eng if fresher.eligible(j)]
+    steps["fresher_role"] = {j.company_id for j in fr}
+    elig = [j for j in fr if (j.remote_policy or rp.classify(j.location, j.description).label) in rp.ELIGIBLE]
+    steps["india_eligible"] = {j.company_id for j in elig}
+    steps["pay_ok"] = {j.company_id for j in elig
+                       if paymod.verdict(paymod.job_pay(j, cos.get(j.company_id))) != "below"}
+    steps["proved_contact"] = steps["pay_ok"] & set(address_counts_by_company(session))
+    batched = set(session.exec(select(CsvBatchContact.company_id).where(
+        col(CsvBatchContact.company_id).is_not(None))).all())
+    batched |= set(session.exec(select(Contact.company_id).join(
         CsvBatchContact, CsvBatchContact.contact_id == Contact.id)).all())
     steps["in_csv"] = steps["proved_contact"] & batched
-    applied = set(session.exec(select(Job.company_id).where(Job.status == "applied")).all())
-    steps["applied"] = steps["in_csv"] & applied
-    asked = set(session.exec(select(Contact.company_id).where(col(Contact.mailed_by_tejmul_at).is_not(None))).all())
-    asked |= set(session.exec(select(Email.company_id).where(
-        col(Email.status).in_(("sent", "replied")))).all())
+    applied_rows = session.exec(select(Application).where(col(Application.applied_at).is_not(None))).all()
+    steps["applied"] = steps["in_csv"] & {a.company_id for a in applied_rows}
+    asked = {a.company_id for a in applied_rows if a.status not in ("applied", "suggested", "skipped")}
+    asked |= set(session.exec(select(Contact.company_id).where(col(Contact.mailed_by_tejmul_at).is_not(None))).all())
+    asked |= set(session.exec(select(Email.company_id).where(col(Email.status).in_(("sent", "replied")))).all())
     steps["referral_asked"] = steps["applied"] & asked
     out, prev = [], None
     for key, label, note in FUNNEL_STEPS:

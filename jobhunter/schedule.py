@@ -277,6 +277,9 @@ RUNNERS: dict[str, str] = {
     "poll.warm": "jobhunter.tick:nightly_refresh",    # P1: the feeds' full read, then the warm-tier boards
     "poll.cold": "jobhunter.poller:poll_cold",        # P1
     "today10": "jobhunter.today10:run",               # P6
+    "index.discover": "jobhunter.index_discover:run",  # P2
+    "feeds.fast": "jobhunter.feeds:run_fast",          # P3
+    "funding.rss": "jobhunter.feeds:run_funding",      # P3
 }
 
 #: job -> scrape_run kind

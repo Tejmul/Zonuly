@@ -42,6 +42,11 @@ FEEDS: dict[str, str | None] = {
     "https://yourstory.com/feed": "india",
     "https://inc42.com/feed/": "india",
     "https://sifted.eu/feed": "eu",
+    # master brief P3 (2026-12-06), each read and parsed live that day: ETtech's startups feed (50 items),
+    # Indian Startup News (50), Crunchbase News (10)
+    "https://economictimes.indiatimes.com/tech/funding/rssfeeds/78570540.cms": "india",
+    "https://indianstartupnews.com/rss": "india",
+    "https://news.crunchbase.com/feed/": None,
 }
 
 _AMOUNT = re.compile(

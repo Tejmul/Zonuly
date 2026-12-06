@@ -962,6 +962,70 @@ def apply_list(day: str | None = None, status: str | None = None, limit: int = Q
                 "counts": today10.counts(s)}
 
 
+@app.get("/api/opportunities")
+def opportunities(limit: int = Query(50, ge=1, le=500), min_score: float = 0.0) -> dict:
+    """P8: companies by the pay-first company_score (P7), best first — the score's parts (P pay, C conversion,
+    R remote-India, G gate, F freshness), the best role's pay in USD, and tags (upside, India, worldwide,
+    recent raise, conversion signal)."""
+    import json as _json
+
+    from jobhunter import company_score as cs
+
+    with get_session() as session:
+        rows = session.exec(select(Company).where(col(Company.company_score) > min_score)
+                            .order_by(col(Company.company_score).desc()).limit(limit)).all()
+        out = []
+        for c in rows:
+            try:
+                b = _json.loads(c.score_breakdown or "{}")
+            except ValueError:
+                b = {}
+            why = b.get("why") or {}
+            best = session.exec(select(Job).where(Job.company_id == c.id, col(Job.closed_at).is_(None))
+                                .order_by(col(Job.apply_score).desc())).first()
+            tags = []
+            if best is not None and best.pay_upside:
+                tags.append("upside ≥ $100k")
+            label = (why.get("remote") or {}).get("label") if isinstance(why.get("remote"), dict) else None
+            if label == "india_explicit":
+                tags.append("hires in India")
+            elif label == "worldwide":
+                tags.append("hires worldwide")
+            conv = why.get("conversion") or {}
+            if isinstance(conv, dict) and conv.get("raise_recency_days") is not None and conv["raise_recency_days"] <= 90:
+                tags.append("raised in the last 90 days")
+            if isinstance(conv, dict) and conv.get("conversion_tag"):
+                tags.append(f"conversion: {conv['conversion_tag']}")
+            if isinstance(conv, dict) and conv.get("intern_program"):
+                tags.append("intern program")
+            out.append({
+                "id": c.id, "name": c.name, "website": c.website, "score": c.company_score,
+                "parts": {k: b.get(k) for k in ("P", "kP", "C", "kC", "R", "kR", "G", "F")},
+                "why": why, "tags": tags, "not_employer": cs.not_employer(c),
+                "best_role": None if best is None else {
+                    "id": best.id, "title": best.title, "url": best.url, "location": best.location,
+                    "pay_min_usd": best.pay_min_usd, "pay_max_usd": best.pay_max_usd, "pay_source": best.pay_source,
+                    "remote_policy": best.remote_policy, "remote_policy_why": best.remote_policy_why,
+                    "apply_score": best.apply_score},
+            })
+    return {"companies": out, "version": cs.VERSION}
+
+
+@app.get("/api/csv/latest")
+def csv_latest_file():
+    """P8: the newest CSV ZoNuLy wrote (data/csv_generated/), as a download. Real addresses: never on the
+    public instance."""
+    from fastapi.responses import FileResponse
+
+    if access.PUBLIC:
+        raise HTTPException(403, "Not available on the public instance.")
+    folder = ROOT / "data" / "csv_generated"
+    files = sorted(folder.glob("ZoNuLy-*.csv"), key=lambda p: p.stat().st_mtime) if folder.exists() else []
+    if not files:
+        raise HTTPException(404, "No CSV has been written yet.")
+    return FileResponse(files[-1], media_type="text/csv", filename=files[-1].name)
+
+
 class ApplyMark(BaseModel):
     status: Literal["applied", "skipped", "not_eligible"]
     note: str | None = None

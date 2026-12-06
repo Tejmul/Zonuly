@@ -6,6 +6,12 @@ export const metadata: Metadata = { title: "Dashboard tour" };
 const LOCAL = "On your own machine only. ";
 
 const PAGES: [string, string, string, string][] = [
+  // 2026-12-06 (master brief P8): the five pages first in the menu; the rest sit under More.
+  ["Today", "/today", "Red / amber first, each with what to do; new roles today and new companies in 24 h; Today’s 10 (compact); the latest CSV and its bounce rate, verified apart from found; new high-pay companies.", "Applied · Skip · Not eligible (own machine)"],
+  ["Scrapers", "/scrapers", "Every source that reports through scrape_run, worst first: verdict and why, last run, new items 24 h and 7 d, unique companies 7 d, errors, a 14-day sparkline. A row opens to its last week of runs.", "Filter by verdict and kind"],
+  ["Funnel", "/funnel", "Companies from discovered to a referral asked, each step nested in the one above, with the drop at each step; provisional steps say so.", "—"],
+  ["Opportunities", "/opportunities", "Companies by the pay-first score: the best role’s pay in US dollars (or “not stated”, marked when inferred), the P / C / R parts with G and F, and the tags.", "Search · filter by tag · top 25–200"],
+  ["Apply", "/apply", "Today’s 10 as cards: company, role, pay, eligibility with its evidence line, posted date, why it was picked, Apply here. Views for applied, skipped, not eligible and closed, and any day.", "Applied · Skip · Not eligible (own machine)"],
   ["Dashboard", "/dashboard", "What we have, how much is done, how much has gone out. The hero number is companies ready to ask. The outreach card (sender, sends today) shows on your own machine only.", "—"],
   ["Companies", "/companies", "Opens on All companies: every company tracked, the complete ones first and then the ones still being filled, each with what it lacks — the header gives the total, how many are complete and being filled, and how many were scraped in all. Complete and Being filled are tabs of their own. Over the complete list, views: Ready to ask · Worth chasing · Hire from anywhere · India — all · Everything. Pay, funding, hiring, tier.", "Search · pick a view · add company (own machine)"],
   ["Company page", "/companies/{id}", "Who they are → the hiring post → the roles → the people to ask → the money. Every number next to its source. On your own machine it fills itself on open when incomplete, and a Dossier section appears when one has been written for the company.", "Fill · find people · find emails · verify hiring · read the dossier (own machine)"],
@@ -33,7 +39,7 @@ export default function DashboardTour() {
   return (
     <Doc slug="dashboard">
       <Lead>
-        The dashboard is the only place you need to look. Its menu follows the workflow: find companies, find the people
+        The dashboard is the only place you need to look. Its menu opens with five pages — Today, Scrapers, Funnel, Opportunities, Apply — and keeps the rest under More, in the order of the workflow: find companies, find the people
         at them, write the asks, watch what comes back. On the deployed site you see it after signing in (see{" "}
         <A href="/docs/accounts">Sign in &amp; accounts</A>), read-only and without the cold-email pages; rows marked{" "}
         <em>on your own machine only</em> are the operator&apos;s outbox and exist only where the pipeline runs.
