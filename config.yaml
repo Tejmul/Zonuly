@@ -1174,6 +1174,34 @@ csv:
   include_found: true          # checkpoint B: his OK 2026-12-06 — found (published, never constructed) addresses go in
   found_github_max_commit_months: 18   # a GitHub-found address with no commit this recent is left out
   found_affiliation: [verified-current, likely-current]   # the affiliation check must say they still work there
+  # 2026-12-06, option 2 (his OK): no-pay roles need company_score >= 35 in the CSV (45 left only 15 rows),
+  # and big names, gig marketplaces and IT-services / staffing firms never go in (csvout.company_excluded)
+  unknown_pay_min_score: 35
+  exclude_big: true
+  big_min_employees: 1000      # team_size or LinkedIn size band at or above this = a big company
+  exclude_names:               # known by name where size / words do not show it (lower-case match)
+    metlife: big name
+    citco: big name
+    linde: big name, not software
+    deltek: big name
+    health catalyst: big name
+    taylor & francis group: big name, publishing
+    practo: big name
+    cgi: big name, IT services
+    sun king: not software (solar)
+    consilio llc: big name, legal services
+    teleradiology solutions: not software (radiology services)
+    artech: IT services / staffing
+    ascendion: IT services
+    happiest minds technologies: IT services
+    keyrus: IT consulting
+    galvin global solutions: staffing
+    itradiant solutions: IT services
+    brillius technologies: IT services
+    clicksoft solutions: IT services
+    radcube: IT consulting
+    isteer technologies: IT services
+    orbitouch hr: HR services
   cold_company_cooldown_days: 7
   new_role_days: 7             # roles posted this recently sort first
   validate_mx: true            # email-validator syntax + MX before a row is written

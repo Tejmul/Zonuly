@@ -77,7 +77,13 @@ SUBJECT_WEIGHTS = dict(_C.get("subjects") or {"role_at": 55, "question_role": 25
 TEMPLATES = dict(_C.get("templates") or {})
 LINKS = dict((CONFIG.get("outreach") or {}).get("links") or {})
 ALLOW_UNKNOWN_ELIGIBILITY = bool(_T.get("allow_unknown_eligibility", False))
-UNKNOWN_PAY_MIN_SCORE = float(_T.get("unknown_pay_min_score", 45))
+# csv.unknown_pay_min_score overrides targeting's for the CSV only (2026-12-06, option 2: 35, with big names,
+# gig marketplaces and IT-services / staffing firms left out — company_excluded)
+UNKNOWN_PAY_MIN_SCORE = float(_C.get("unknown_pay_min_score", _T.get("unknown_pay_min_score", 45)))
+EXCLUDE_BIG = bool(_C.get("exclude_big", True))
+BIG_MIN_EMPLOYEES = int(_C.get("big_min_employees", 1000))
+EXCLUDE_NAMES = {str(k).strip().lower(): str(v) for k, v in (_C.get("exclude_names") or {}).items()}
+_BIG_BANDS = re.compile(r"^(1,001|5,001|10,001)")
 
 #: found = an address someone published (a page, a commit, a provider's own listing) that nobody built
 FOUND_SOURCES = ("page", "github", "provider")
@@ -227,9 +233,9 @@ def sent_addresses(session) -> set[str]:
 
 def offered_contact_ids(session) -> set[int]:
     """Anyone in any earlier batch (sent or not) or marked mailed by him: never offered again."""
-    ids = set(session.exec(select(CsvBatchContact.contact_id)).all())
-    ids |= set(session.exec(select(Contact.id).where(col(Contact.mailed_by_tejmul_at).is_not(None))).all())
-    return ids
+    from jobhunter.outreach import handoff
+
+    return handoff.spent_contact_ids(session)            # a void batch's people are free again
 
 
 def cooled_companies(session, kind: str, now: datetime) -> set[int]:
@@ -279,6 +285,41 @@ def found_problem(c: Contact, now: datetime | None = None) -> str | None:
             return "github, last commit over 18 months ago"
     if (c.affiliation or "") not in FOUND_AFFILIATION:
         return "affiliation check does not say they still work there"
+    if (c.email_kind or "") == "other":
+        return "address on another organisation's domain"
+    return None
+
+
+#: words a page puts where a name goes ("Gould St", "Andheri East", "Grievance Officer", "Why Choose",
+#: "Reach Us", "Bansal Title" — the first found batch, 2026-12-06)
+_JUNK_NAME_WORDS = {"st", "street", "road", "rd", "lane", "marg", "nagar", "avenue", "ave", "east", "west", "north",
+                    "south", "floor", "building", "sector", "phase", "tower", "officer", "grievance", "grievances",
+                    "title", "choose", "reach", "us", "upgrade", "upgrades", "team", "desk", "office", "hq",
+                    "global", "india", "singapore", "headquarters", "address", "email", "mail", "write", "why"}
+
+
+def name_problem(c: Contact, company: Company | None) -> str | None:
+    """Why the name on this row is not this address's person (None = it is). For found rows only:
+    a page puts headings, street names and inbox labels where names go, so the name must be a person's,
+    must not carry the company's name, and must agree with the address it is mailed at."""
+    from jobhunter import guardrails
+
+    name = (c.name or "").strip()
+    addr = (c.email_unverified or "").strip().lower()
+    chk = guardrails.lead_name(name, notes=c.research_notes, name_source=c.name_source,
+                               has_profile=bool(c.github or c.linkedin or c.handle))
+    if not chk:
+        return f"name: {chk.reason}" if getattr(chk, "reason", None) else "name: not a person"
+    words = [w for w in re.split(r"[^a-z]+", name.lower()) if w]
+    if set(words) & _JUNK_NAME_WORDS:
+        return "name: a page label, not a person"
+    co_words = {w for w in re.split(r"[^a-z]+", (company.name if company else "").lower()) if len(w) >= 3}
+    if co_words & set(words):
+        return "name: carries the company's name"
+    local = re.sub(r"[^a-z]", "", addr.split("@", 1)[0])
+    if not any(len(w) >= 3 and (w in local or (len(local) >= 3 and w.startswith(local[:max(3, len(w) - 2)])))
+               for w in words):
+        return "name: does not match the address"
     return None
 
 
@@ -309,6 +350,30 @@ def one_per_person(chosen: list[tuple[Contact, tuple[str, str]]], company: Compa
     return [(p, addr) for _r, p, addr in rows], len(chosen) - len(rows)
 
 
+def company_excluded(c: Company) -> str | None:
+    """Why this company may not go in a CSV even with an eligible role (None = it may): a big or famous
+    name, a gig marketplace, an IT-services / staffing firm, or a name on csv.exclude_names."""
+    from jobhunter import admission
+    from jobhunter import remote
+
+    name, desc = c.name or "", (c.description or "")
+    listed = EXCLUDE_NAMES.get(name.strip().lower())
+    if listed:
+        return listed
+    if remote.GIG.search(name) or remote.GIG.search(desc[:300]):
+        return "gig marketplace / staffing"
+    if (admission._STAFFING_NAME.search(name) or admission._IT_SERVICES_NAME.search(name)
+            or admission._IT_SERVICES_TEXT.search(desc[:8000])):
+        return "IT services / staffing"
+    if not EXCLUDE_BIG:
+        return None
+    if admission.famous(name):
+        return "big name (famous list)"
+    if (c.team_size or 0) >= BIG_MIN_EMPLOYEES or _BIG_BANDS.match(c.size_band or ""):
+        return "big company (1,000+ employees)"
+    return None
+
+
 def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | None = None,
             unknown_pay_min: float | None = None) -> str | None:
     """Why this role may NOT go in a CSV (None = it may). Today's 10 (P6) reuses it with its own age
@@ -319,6 +384,8 @@ def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | No
         return "closed"
     if job.title_issue:
         return f"title: {job.title_issue}"
+    if re.search(r"\bunpaid\b|\bequity[- ]only\b|\bno stipend\b", job.title or "", re.I):
+        return "unpaid"
     when = job.posted_at or job.first_seen_at
     if when and now - when > timedelta(days=max_age):
         return f"posted over {max_age} days ago"
@@ -375,6 +442,10 @@ def _eligible_roles(session, now: datetime, plan: Plan, company_ids: set[int] | 
         companies[j.company_id] = c
         if c is None or c.status is not None or c.do_not_contact:
             _skip(plan, "company inactive or do-not-contact")
+            continue
+        why_co = company_excluded(c)
+        if why_co:
+            _skip(plan, f"company: {why_co}")
             continue
         why = role_ok(j, c, now)
         if why:
@@ -438,6 +509,11 @@ def build(kind: str = "cold", *, limit: int | None = None, include_found: bool |
                     _skip(plan, "person already in a batch or mailed")
                     continue
                 addr = address_of(p, include_found)
+                if addr and addr[1] == "found":
+                    nwhy = name_problem(p, c)
+                    if nwhy:
+                        _skip(plan, f"found address: {nwhy}")
+                        continue
                 if not addr:
                     why = found_problem(p) if (include_found if include_found is not None else INCLUDE_FOUND) \
                         and p.email_unverified and not p.email else None

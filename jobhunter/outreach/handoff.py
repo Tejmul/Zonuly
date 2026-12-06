@@ -62,6 +62,38 @@ def path(n: int) -> Path:
 
 
 # ZONULY ▸ csv export ▸ outreach · email ▸ handoff.next_number(): One past the highest batch recorded AND the highest CSV<n>.csv already in data/csv,
+#: a batch written and then withdrawn before he had it (never deleted): its people may be offered again
+VOID = "void"
+
+
+def void(session: Session, name: str, reason: str) -> dict:
+    """Withdraw a batch that was never handed over: kind becomes "void", its file is renamed …-VOID.csv,
+    the reason is appended to logs/csv_void.log, and its people return to the pool. Rows are kept.
+    Refuses a batch he marked done."""
+    n = parse_name(name)
+    batch = session.get(CsvBatch, n)
+    if batch is None:
+        raise ValueError(f"no batch CSV{n}")
+    if batch.done_at is not None:
+        raise ValueError(f"CSV{n} is marked mailed ({batch.done_at:%Y-%m-%d}); a sent batch is never voided")
+    if batch.kind == VOID:
+        return {"n": n, "voided": False, "already": True}
+    was = batch.kind
+    batch.kind = VOID
+    f = ROOT / batch.path if batch.path else None
+    if f is not None and f.exists() and not f.stem.endswith("-VOID"):
+        f = f.rename(f.with_name(f.stem + "-VOID.csv"))
+        batch.path = str(f.relative_to(ROOT))
+    log = ROOT / "logs" / "csv_void.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(f"{utcnow():%Y-%m-%d %H:%M:%S}Z\tCSV{n}\twas {was}\t{batch.path}\t{reason}\n")
+    session.add(batch)
+    session.commit()
+    people = len(session.exec(select(CsvBatchContact.contact_id).where(CsvBatchContact.batch_n == n)).all())
+    return {"n": n, "voided": True, "was": was, "people_released": people, "file": batch.path, "reason": reason}
+
+
 def next_number(session: Session) -> int:
     """One past the highest batch recorded AND the highest CSV<n>.csv already in data/csv,
     so a file Tejmul may still be mailing from is never overwritten."""
@@ -85,7 +117,8 @@ def proved_real(contact: Contact) -> bool:
 # ZONULY ▸ people search · referrers · csv export ▸ outreach · email ▸ handoff.spent_contact_ids(): Leads a new batch must not offer: already in a batch (done or not), or mailed by him.
 def spent_contact_ids(session: Session) -> set[int]:
     """Leads a new batch must not offer: already in a batch (done or not), or mailed by him."""
-    ids = set(session.exec(select(CsvBatchContact.contact_id)).all())
+    void = set(session.exec(select(CsvBatch.n).where(CsvBatch.kind == VOID)).all())
+    ids = set(session.exec(select(CsvBatchContact.contact_id).where(col(CsvBatchContact.batch_n).not_in(void))).all())
     ids |= set(session.exec(select(Contact.id).where(col(Contact.mailed_by_tejmul_at).is_not(None))).all())
     return ids
 
@@ -112,6 +145,8 @@ def mark_done(session: Session, name: str) -> dict:
     if batch is None:
         known = sorted(x for x in session.exec(select(CsvBatch.n)).all())
         raise ValueError(f"no batch CSV{n} — recorded: {', '.join(f'CSV{k}' for k in known) or 'none'}")
+    if batch.kind == VOID:
+        raise ValueError(f"CSV{n} was voided and never handed over; it cannot be marked mailed")
     at = utcnow()
     batch.done_at = batch.done_at or at
     session.add(batch)

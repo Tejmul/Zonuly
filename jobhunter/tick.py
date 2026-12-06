@@ -427,6 +427,7 @@ def hygiene_step() -> dict:
     if HYGIENE_HOURLY:
         res = hygiene.run(dry_run=False)
         out["applied"] = {k: v for k, v in (res.get("applied") or {}).items() if k != "regrade"}
+    out["regate_released"] = hygiene.regate_released()      # 2026-12-06: the board-index release
     return out
 
 
