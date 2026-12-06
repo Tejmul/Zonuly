@@ -167,6 +167,11 @@ for the visual.
   interview loop no longer parks a company (`decide.dsa.park: false`) and no longer drops it from the
   mixer (`mixer.max_dsa: 1.0`). DSA still lowers the `loop` probability, so those companies rank lower —
   they are simply never taken off the board. Pay is the bar; DSA is not.
+- **X: official API only, never cookies or scrapers** (2026-12-06, social brief P9.1, `system docs/SOCIAL-BRIEF-2026-12.md`).
+  The logged-in path in `research/x_search.py` is removed; `doctor` fails while `X_AUTH_TOKEN` / `X_CT0` are set.
+  No Nitter, XCancel, RSSHub X routes, viewer sites or scraping resellers. The official API adapter ships off
+  (checkpoint A). **A social post is a lead, never a job** (`jobhunter/social.py`, table `social_signal`): it can
+  admit a company and heat its board; only a polled, classified role reaches Today's 10 or the CSV.
 - Layering: `db/llm/normalize` ← `scrapers/contacts/outreach` ← `pipeline/matcher/kg` ← `api` ← `dashboard`.
   Nothing imports upward.
 - The machine has 8 GB RAM and no model runtime. Until step 1 of v3 lands, `llm.py` still contains the old
