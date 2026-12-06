@@ -300,8 +300,18 @@ def doctor() -> None:
         mark = "OK  " if ok else "MISS"
         typer.echo(f"[{mark}] {name}" + ("" if ok else f"  ->  {hint}"))
 
+    # social brief P9.1 (2026-12-06): X is official API only — X session cookies must never come back
+    from jobhunter.research import x_search
+
+    x_cookies = x_search.cookies_present()
+    typer.echo(("[FAIL] X session cookies are set: " + ", ".join(x_cookies) +
+                "  ->  remove them from .env; X is official API only, never cookies or scrapers")
+               if x_cookies else "[OK  ] No X session cookies (official API only)")
+
     typer.echo("")
     _echo(matcher.counts())
+    if x_cookies:
+        raise typer.Exit(1)
 
 
 @app.command(name="backup")
@@ -1104,14 +1114,14 @@ def research_x(
     _echo(research.search_x(query, limit=limit, days=days, fresh=fresh))
 
 
-# ZONULY ▸ x search · sign-in · auth ▸ cli entry point ▸ run.research_x_search(): Live X search through the THROWAWAY session in .env — read-only, capped per day, gapped. Records only.
+# ZONULY ▸ x search ▸ cli entry point ▸ run.research_x_search(): disabled for good (P9.1).
 @research_app.command("x-search")
 def research_x_search(
     query: str,
     limit: int = typer.Option(20, help="How many posts"),
     fresh: bool = typer.Option(False, help="Bypass the 24h cache"),
 ) -> None:
-    """Live X search through the THROWAWAY session in .env — read-only, capped per day, gapped. Records only."""
+    """Disabled for good (social brief P9.1): X is official API only, never cookies or scrapers."""
     _setup_logging()
     from jobhunter.research import x_search
 

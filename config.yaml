@@ -1406,10 +1406,7 @@ api:
   - http://127.0.0.1:3000
 research:
   paid_backends: false        # 2026-12-06 (master brief checkpoint A): keyed Exa API + scrape.do never called; true only with Tejmul's OK
-  # Logged-in X search uses the cookies in .env. Off: no scraper may run through a real
-  # account (a ban costs the user the very network they are building). Turn on only with
-  # a throwaway account's cookies. Without it, X posts come from keyless web search.
-  x_session_enabled: false
+  x_session_enabled: false          # dead key: logged-in X search was removed for good (social brief P9.1, 2026-12-06) — official API only
   # The `gh` CLI is signed in as the user's own GitHub account. Scrapers do not borrow it:
   # GitHub mining uses only GITHUB_TOKEN in .env — make that a token of a separate account.
   use_personal_github_login: false
@@ -1650,3 +1647,8 @@ actors:
     tech_titles: [engineer, developer, sde, swe, cto, architect, "tech lead", "engineering manager",
                   "head of engineering", "machine learning", "ml engineer", "data scientist", devops, sre, "founding"]
     interval_seconds: 900  # com.zonuly.apify runs every 15 min; its lock stops a run starting while one is going
+social:                         # social brief P9 (jobhunter/social.py) — a post is a lead, never a job
+  llm_daily_calls: 40           # OpenRouter :free calls a day for social.classify; then rules-only (llm_model "rules")
+  llm_batch: 8                  # posts per model call (5–10)
+  min_confidence: 0.40          # below: stored as rejected, with the reason
+  collapse_days: 14             # signals about one company domain inside this window count as one lead

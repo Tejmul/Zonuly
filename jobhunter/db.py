@@ -935,6 +935,43 @@ class ApplicationEvent(SQLModel, table=True):
     note: Optional[str] = None
 
 
+class SocialSignal(SQLModel, table=True):
+    """One social post that suggests a company (social brief P9.2, 2026-12-06). A lead, never a job:
+    nothing here reaches Today's 10 or the CSV until the pipeline confirms a live, open, fresher, software,
+    India-eligible role on the company's own board. Rows are never deleted — rejected ones keep a reason."""
+
+    __tablename__ = "social_signal"
+    __table_args__ = (Index("ix_ss_domain", "company_domain", "posted_at"),
+                      Index("ix_ss_status", "status", "confidence"))
+    id: Optional[int] = Field(default=None, primary_key=True)
+    platform: str = Field(index=True)                 # bluesky | mastodon | hn | x_api | manual
+    post_uri: str = Field(unique=True)                # at://…, the toot's canonical uri, hn item id, x status id
+    author_handle: Optional[str] = None
+    author_bio_url: Optional[str] = None
+    posted_at: datetime
+    fetched_at: datetime = Field(default_factory=utcnow)
+    text: str
+    links_json: Optional[str] = None
+    signal_type: str = "other"                        # hiring | funding | launch | other
+    roles_json: Optional[str] = None
+    remote_scope: Optional[str] = None                # global | india_ok | region_locked | unknown | onsite
+    job_url: Optional[str] = None
+    ats_type: Optional[str] = None
+    ats_slug: Optional[str] = None
+    company_name: Optional[str] = None
+    company_domain: Optional[str] = None
+    resolution_path: Optional[str] = None             # ats_link | bio | mention | search
+    confidence: float = 0.0
+    llm_model: Optional[str] = None                   # a model id, or "rules" when the daily budget is spent
+    contact_mode: Optional[str] = None                # ats | dm | email | form
+    status: str = Field(default="new")                # new | admitted | rejected | no_match | verified_open | stale
+    company_id: Optional[int] = Field(default=None, foreign_key="company.id", index=True)
+    verified_job_id: Optional[int] = None
+    reject_reason: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+    recheck_at: Optional[datetime] = None             # no_match: re-checked weekly for 4 weeks
+
+
 # ZONULY ▸ email sending ▸ storage · database models and write guards ▸ class db.Setting: Small key/value store for runtime state the config file shouldn't own (send counters, cursors).
 class Setting(SQLModel, table=True):
     """Small key/value store for runtime state the config file shouldn't own (send counters, cursors)."""
