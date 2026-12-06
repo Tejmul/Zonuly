@@ -171,8 +171,22 @@ def source_health(session, now: datetime | None = None) -> list[dict]:
                   "new_items_7d": st.get("new_items", 0), "avg_duration_s": st.get("avg_duration_s"),
                   "unique_companies_7d": unique.get(src, 0)})
         out.append(v)
+    out += policy_off()
     out.sort(key=lambda v: (ORDER[v["status"]], v["source"]))
     return out
+
+
+def policy_off() -> list[dict]:
+    """P10.2 (2026-12-07): the web search engines no longer asked for LinkedIn people — listed on the Scrapers
+    page as "disabled by policy", grey, never alarming. Empty when research.people_search_engines is on."""
+    from jobhunter.research import web
+
+    if web.PEOPLE_ENGINES:
+        return []
+    return [{"source": f"people_search.{e}", "kind": "discover", "status": "grey", "policy": True,
+             "reasons": ["disabled by policy (P10.2): no site:linkedin.com/in people queries to search engines"],
+             "fix": None, "runs_7d": 0, "errors_7d": 0, "new_items_7d": 0, "avg_duration_s": None,
+             "unique_companies_7d": 0} for e in web.POLICY_OFF_ENGINES]
 
 
 # ------------------------------------------------------------------ the pipeline as a whole

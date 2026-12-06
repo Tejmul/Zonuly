@@ -581,6 +581,18 @@ YAHOO = "https://search.yahoo.com/search"
 # rests it at once for `yahoo_block_cooldown_seconds`.
 _YAHOO_GAP_S = float(RESEARCH.get("yahoo_min_gap_seconds", 12.0))
 _YAHOO_BLOCK_S = float(RESEARCH.get("yahoo_block_cooldown_seconds", 900))
+#: P10.2 (2026-12-07): search-engine people discovery — a site:linkedin.com/in query to any web search engine —
+#: is off unless research.people_search_engines is true. These are the engines it covered.
+PEOPLE_ENGINES = bool(RESEARCH.get("people_search_engines", False))
+POLICY_OFF_ENGINES = ("yahoo", "jina-ddg", "jina-startpage", "bing", "mojeek", "brave", "exa-mcp", "agent-reach-web")
+POLICY_ERROR = "disabled by policy (P10.2): search-engine LinkedIn people discovery is off"
+
+
+def people_query(query: str) -> bool:
+    """A search for public LinkedIn profiles (people), the kind P10.2 switched off."""
+    return "linkedin.com/in" in (query or "").lower()
+
+
 YAHOO_FOR = tuple(RESEARCH.get("yahoo_reserved_for") or ("linkedin.com/in",))
 _YAHOO_PACE = ROOT / "data" / "yahoo.pace"
 _YAHOO_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) "
@@ -724,6 +736,8 @@ def search(
     query = (query or "").strip()
     if not query:
         return {"query": query, "backend": None, "results": [], "error": "empty query"}
+    if not PEOPLE_ENGINES and people_query(query):
+        return {"query": query, "backend": None, "tried": [], "results": [], "error": POLICY_ERROR, "policy": True}
 
     params = {"limit": limit, "category": category, "days": days,
               "domains": ",".join(sorted(include_domains)) if include_domains else None}
