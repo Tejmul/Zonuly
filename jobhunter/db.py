@@ -110,6 +110,9 @@ class Company(SQLModel, table=True):
     domain: Optional[str] = None          # email domain, e.g. "mstack.com"
     github_org: Optional[str] = None
     ats: Optional[str] = None             # greenhouse | lever | ashby | None
+    # P10.5 (2026-12-07): min(1, 0.35·E + 0.25·M + 0.25·R + 0.15·F) — contacts/evidence.py; stop at ≥ 0.8
+    people_coverage: Optional[float] = Field(default=None, index=True)
+    people_coverage_at: Optional[datetime] = None
     ats_slug: Optional[str] = None        # board token on the ATS
     notes: Optional[str] = None
     email_pattern: Optional[str] = None   # learned pattern e.g. "{first}.{last}"
@@ -427,6 +430,37 @@ class Contact(SQLModel, table=True):
     # sheet, then says `--done CSVn`: set here, the person is mailed forever and no later
     # batch offers them again (outreach/handoff.py). Nothing in the pipeline sends to them.
     mailed_by_tejmul_at: Optional[datetime] = Field(default=None, index=True)
+    # P10.5 (2026-12-07): 1 − Π(1 − wᵢ) over the unexpired contact_evidence rows — "still works there"
+    employment_confidence: Optional[float] = Field(default=None, index=True)
+
+
+class ContactEvidence(SQLModel, table=True):
+    """P10.5 (2026-12-07): one signal that ties a person to a company — a team page, an org membership, a
+    commit, an ATS posting, a byline — with its weight and when it stops counting. contacts/evidence.py."""
+    __tablename__ = "contact_evidence"
+    __table_args__ = (Index("ix_ce_contact_type", "contact_id", "source_type"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    contact_id: int = Field(foreign_key="contact.id", index=True)
+    source_type: str = Field(index=True)   # ats|github_org|github_commit|github_search|team_page|personal_site|…
+    source_url: Optional[str] = None
+    evidence_text: Optional[str] = None    # a short verbatim snippet
+    observed_at: datetime = Field(default_factory=utcnow)
+    activity_at: Optional[datetime] = None  # when the person last did the thing (a commit) — fades from here
+    weight: float
+    expires_at: Optional[datetime] = Field(default=None, index=True)
+    tos_basis: str                         # official_api | first_party_page | public_record | manual
+    backfilled: Optional[bool] = None      # written from what the contact row already said (P10.5 backfill)
+
+
+class ContactIdentity(SQLModel, table=True):
+    """P10.5: a key that names one human — a GitHub login, a Bluesky DID, an HF user, a personal site, an
+    address — so the same person found twice is merged. A commit-log address lives ONLY here (P10.6)."""
+    __tablename__ = "contact_identity"
+    __table_args__ = (Index("ux_ci_key", "key_type", "key_value", unique=True),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    contact_id: int = Field(foreign_key="contact.id", index=True)
+    key_type: str                          # github_login | bsky_did | hf_user | site_url | email
+    key_value: str
 
 
 # ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ class db.EmailRemoved: An address taken off a contact: the review record and the blocklist no writer may bring back.

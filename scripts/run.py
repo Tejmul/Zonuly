@@ -2795,6 +2795,36 @@ people_app = typer.Typer(
 app.add_typer(people_app, name="people")
 
 
+@people_app.command("evidence-backfill")
+def people_evidence_backfill(apply: bool = typer.Option(False, "--apply", help="write; without it, a dry run")) -> None:
+    """P10.5: contact_evidence + contact_identity rows from what every contact row already says (marked
+    backfilled), then confidence and coverage."""
+    _setup_logging()
+    from jobhunter.contacts import evidence
+
+    _echo(evidence.backfill(apply=apply))
+
+
+@people_app.command("recompute")
+def people_recompute() -> None:
+    """P10.5: employment_confidence for every contact, people_coverage for every company (the 05:00 job)."""
+    _setup_logging()
+    from jobhunter.contacts import evidence
+
+    _echo(evidence.recompute_all())
+
+
+@people_app.command("evidence")
+def people_evidence() -> None:
+    """P10.5 / P10.12: evidence by type, contacts ready (≥ people.ready_at), companies covered."""
+    from jobhunter import metrics
+    from jobhunter.db import get_session, init_db
+
+    init_db()
+    with get_session() as s:
+        _echo(metrics.people_evidence(s))
+
+
 # ZONULY ▸ people search · referrers ▸ cli entry point ▸ run.people_classify(): Label every contact: founder · senior engineer · engineer · EM · tech HR · recruiter.
 @people_app.command("classify")
 def people_classify(

@@ -374,7 +374,7 @@ def funnel(session) -> list[dict]:
     return out
 
 
-__all__ = ["HAS_ADDRESS", "IS_PERSON", "TRACKED", "address_counts_by_company", "all_metrics",
+__all__ = ["HAS_ADDRESS", "people_evidence", "IS_PERSON", "TRACKED", "address_counts_by_company", "all_metrics",
            "companies_being_filled", "companies_complete", "companies_scraped_all", "companies_tracked",
            "companies_with_address", "has_address", "is_tracked", "people_total", "people_with_address", "referrals",
            "ready_referrers", "shown_address", "verified_addresses",
@@ -423,3 +423,20 @@ def bounce_rate_by_status(session, batch_n: int | None = None) -> dict[str, dict
     for k in ("verified", "found"):
         out.setdefault(k, {"reported": 0, "bounced": 0, "rate": None, "level": None})
     return out
+
+
+def people_evidence(session) -> dict:
+    """P10.5 / P10.12: evidence rows by source type, contacts at or over people.ready_at, companies at or over
+    people.coverage_stop, and companies with any coverage."""
+    from jobhunter.contacts import evidence as ev
+    from jobhunter.db import ContactEvidence
+
+    by_type = dict(session.exec(select(ContactEvidence.source_type, func.count())
+                                .group_by(ContactEvidence.source_type)).all())
+    ready = session.exec(select(func.count()).select_from(Contact)
+                         .where(col(Contact.employment_confidence) >= ev.READY_AT)).one()
+    covered = session.exec(select(func.count()).select_from(Company)
+                           .where(col(Company.people_coverage) >= ev.COVERAGE_STOP)).one()
+    some = session.exec(select(func.count()).select_from(Company).where(col(Company.people_coverage) > 0)).one()
+    return {"evidence_by_type": by_type, "contacts_ready": ready, "companies_covered": covered,
+            "companies_with_some_coverage": some}

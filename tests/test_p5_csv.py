@@ -376,3 +376,12 @@ def test_a_void_batch_frees_its_people_and_cannot_be_marked_done(s, tmp_path, mo
     assert s.get(CsvBatch, 2) is not None                          # kept, never deleted
     with pytest.raises(ValueError):
         handoff.mark_done(s, "CSV2")
+
+
+def test_a_person_under_the_confidence_bar_is_left_out():
+    """P10.5 (2026-12-07): csv.min_employment_confidence — his answer: 0.8."""
+    assert csvout.MIN_CONFIDENCE == 0.8
+    assert csvout.confidence_problem(_contact(employment_confidence=0.79)) == "employment confidence under 0.8"
+    assert csvout.confidence_problem(_contact(employment_confidence=None))
+    assert csvout.confidence_problem(_contact(employment_confidence=0.8)) is None
+    assert csvout.confidence_problem(_contact(employment_confidence=0.1), bar=0) is None

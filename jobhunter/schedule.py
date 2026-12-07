@@ -316,13 +316,14 @@ RUNNERS: dict[str, str] = {
     "social.classify": "jobhunter.social:classify_pending",              # P9.3
     "social.x_api": "jobhunter.scrapers.social.x_api_official:run",      # P9.4, off (checkpoint A)
     "social.x": "jobhunter.scrapers.social.x_session:run",               # 2026-12-06: the logged-in session, capped
+    "people.recompute": "jobhunter.contacts.evidence:recompute_all",     # P10.5: confidence, coverage, expiry
 }
 
 #: job -> scrape_run kind
 RUN_KIND = {"poll.hot": "scrape", "poll.warm": "scrape", "poll.cold": "scrape", "feeds.fast": "scrape",
             "funding.rss": "discover", "funding.formd": "discover", "index.discover": "discover",
             "today10": "export", "social.mastodon": "scrape", "social.hn": "scrape", "social.x_api": "scrape", "social.x": "scrape",
-            "social.classify": "enrich"}
+            "social.classify": "enrich", "people.recompute": "enrich"}
 
 
 def run_job(name: str) -> dict:

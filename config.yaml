@@ -1174,7 +1174,39 @@ today10:
 eligibility:
   plain_title_needs_description: true
 
+# P10.5 (2026-12-07): evidence that a person still works at the company (jobhunter/contacts/evidence.py).
+# employment_confidence = 1 − Π(1 − w) over unexpired signals; outreach-ready at ready_at. A commit fades
+# linearly to 0 at fade_days from the commit. people_coverage = min(1, .35·E + .25·M + .25·R + .15·F).
+people:
+  ready_at: 0.8             # employment_confidence for "outreach-ready" (plus the affiliation check)
+  known_at: 0.5             # a manager / recruiter / founder counts as known for coverage from here
+  coverage_stop: 0.8        # a company at this coverage leaves the people queue until evidence expires
+  evidence:                 # source_type: [weight, days it lasts (null = while live / never)]
+    ats:             [0.9, null]   # named on a live ATS posting: while the posting is live
+    team_page:       [0.9, 30]
+    github_org:      [0.8, 30]
+    github_commit:   [0.8, 365]    # fades to 0 at 365 days from the commit
+    blog_byline:     [0.7, 365]
+    formd:           [0.7, 540]    # per filing
+    yc:              [0.8, 365]    # a founder on the company's YC page
+    github_search:   [0.6, 90]     # bio / profile company "@Company"
+    hf:              [0.6, 90]
+    bsky:            [0.6, 90]
+    openalex:        [0.6, 365]
+    hn:              [0.6, 90]
+    personal_site:   [0.6, 180]
+    live_mailbox:    [0.8, 90]     # mail to their company address was delivered / they replied from it
+    company_address: [0.5, 365]    # an address at the company's own domain, published somewhere
+    public_mention:  [0.5, 180]
+    exa_hint:        [0.3, 60]
+    search_hint:     [0.3, 60]     # a search-engine LinkedIn headline (before P10.2)
+    manual_linkedin: [0.95, 60]
+    manual_x:        [0.6, 60]
+
 csv:
+  # P10.5 (2026-12-07, his answer "0.8 (brief)"): a person goes in the CSV only at employment_confidence ≥ this
+  # (contacts/evidence.py). Today's dry run: 33 rows ungated, 12 at 0.8 — rows grow as fresh evidence lands.
+  min_employment_confidence: 0.8
   per_company_cap: 3           # his earlier sheets used up to 5
   rows_per_csv: 500
   include_found: true          # checkpoint B: his OK 2026-12-06 — found (published, never constructed) addresses go in
@@ -1256,6 +1288,7 @@ schedule:
   jobs:
     tick.free:      {label: com.zonuly.tick.free, command: [tick, run, --kind, free], minutes: [5, 35], budget_seconds: 1200, lock: data/tick.lock, log: tick-free, enabled: true}
     audit:          {label: com.zonuly.audit, command: [audit, run], minutes: [55], budget_seconds: 300, lock: none, log: audit-run, enabled: true}
+    people.recompute: {label: com.zonuly.people.recompute, command: [schedule, run, people.recompute], at: "05:00", budget_seconds: 1200, lock: data/people-recompute.lock, enabled: true}   # P10.5
     backup:         {label: com.zonuly.backup, command: [backup], at: "00:30", budget_seconds: 1200, lock: data/backup.lock, enabled: true}
     feeds.fast:     {label: com.zonuly.feeds.fast, command: [schedule, run, feeds.fast], every_hours: 2, minute: 15, budget_seconds: 600, lock: data/feeds.lock, enabled: true}     # P3 (jobhunter/feeds.py)
     # P1 (2026-12-06): the three poll jobs share one lock, so their windows must not overlap (schedule check
