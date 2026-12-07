@@ -1299,7 +1299,7 @@ schedule:
     poll.cold:      {label: com.zonuly.poll.cold, command: [schedule, run, poll.cold], at: "03:30", weekday: 0, budget_seconds: 7200, lock: data/poll.lock, enabled: true}
     funding.rss:    {label: com.zonuly.funding.rss, command: [schedule, run, funding.rss], minutes: [25], budget_seconds: 300, lock: data/funding.lock, enabled: true}     # P3 (feeds.run_funding)
     funding.formd:  {label: com.zonuly.funding.formd, command: [schedule, run, funding.formd], at: "06:00", budget_seconds: 900, lock: data/funding.lock, enabled: false}
-    index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:00", weekday: 6, budget_seconds: 10800, lock: data/index.lock, enabled: true}   # P2
+    index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:40", budget_seconds: 10800, lock: data/index.lock, enabled: true}   # P2; daily since 2026-12-07 (Tejmul: "keep it for everyday"), after poll.warm
     today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: true}    # P6
     # P9.6 (social brief, 2026-12-06): Bluesky is one long-lived process (launchd KeepAlive); the rest are timed.
     # Mastodon every 45 min from :22 (the brief's :20 would sit beside the tick's :05/:35 runs less evenly).
