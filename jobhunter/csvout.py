@@ -72,6 +72,9 @@ NEW_ROLE_DAYS = int(_C.get("new_role_days", 7))
 MAX_AGE_DAYS = int(_F.get("max_role_age_days", 60))
 VALIDATE_MX = bool(_C.get("validate_mx", True))
 RECHECK = bool(_C.get("recheck_boards", True))
+#: P10.5 (2026-12-07): a person goes in the CSV only at this employment_confidence (contacts/evidence.py);
+#: 0 = off. The brief's bar is people.ready_at (0.8).
+MIN_CONFIDENCE = float(_C.get("min_employment_confidence", 0) or 0)
 SUBJECT_MAX = int(_C.get("subject_max_chars", 70))
 SUBJECT_WEIGHTS = dict(_C.get("subjects") or {"role_at": 55, "question_role": 25, "first_name": 20})
 TEMPLATES = dict(_C.get("templates") or {})
@@ -413,6 +416,14 @@ def _role_for(contact: Contact, roles: list[Job]) -> Job:
     return max(roles, key=_role_rank)
 
 
+def confidence_problem(p: Contact, bar: float | None = None) -> str | None:
+    """P10.5: why a person is not outreach-ready yet — employment_confidence under csv.min_employment_confidence."""
+    bar = MIN_CONFIDENCE if bar is None else bar
+    if bar and (p.employment_confidence or 0) < bar:
+        return f"employment confidence under {bar:g}"
+    return None
+
+
 def _role_rank(j: Job) -> tuple:
     """apply_score first; at an equal score a fresher role beats an early-career one (P10.3)."""
     return (j.apply_score or 0, getattr(j, "eligibility_level", None) == fresher.FRESHER)
@@ -512,6 +523,10 @@ def build(kind: str = "cold", *, limit: int | None = None, include_found: bool |
                     continue
                 if p.id in offered:
                     _skip(plan, "person already in a batch or mailed")
+                    continue
+                low = confidence_problem(p)
+                if low:
+                    _skip(plan, low)
                     continue
                 addr = address_of(p, include_found)
                 if addr and addr[1] == "found":

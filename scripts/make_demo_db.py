@@ -60,6 +60,8 @@ CLEARED = (
     "shortlistfill",      # the shortlist job's work log, with its costs — the operator's
     "email_check",        # 2026-10-30: per-address check-if-email-exists verdicts — the operator's
     "email_removed",      # 2026-12-05: the removed-address blocklist and its reasons — the operator's
+    "contact_evidence",   # 2026-12-07 (P10.5): per-person evidence snippets — the operator's
+    "contact_identity",   # 2026-12-07 (P10.5): logins and addresses that name one human — never public
 )
 
 
