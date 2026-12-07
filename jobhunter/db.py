@@ -463,6 +463,25 @@ class ContactIdentity(SQLModel, table=True):
     key_value: str
 
 
+class PeopleSearch(SQLModel, table=True):
+    """P10.4 (2026-12-07): one people source run against one company — when, what it found, what it cost. The
+    people engine reads it so a source is not re-run on a company inside its interval (contacts/engine.py)."""
+    __tablename__ = "people_search"
+    __table_args__ = (Index("ix_ps_company_source", "company_id", "source"),)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    company_id: int = Field(index=True)
+    source: str = Field(index=True)        # ats | github | team | yc | …
+    searched_at: datetime = Field(default_factory=utcnow, index=True)
+    found: int = 0                         # people the source returned tied to the company
+    added: int = 0
+    refreshed: int = 0
+    addresses: int = 0                     # published addresses offered (the hooks decide)
+    calls: int = 0                         # requests spent
+    seconds: Optional[float] = None
+    coverage_after: Optional[float] = None
+    error: Optional[str] = None
+
+
 # ZONULY ▸ email verification · validation · guardrails ▸ storage · database models and write guards ▸ class db.EmailRemoved: An address taken off a contact: the review record and the blocklist no writer may bring back.
 class EmailRemoved(SQLModel, table=True):
     """An address taken off a contact because it could not be proved, bounced, looked made-up or

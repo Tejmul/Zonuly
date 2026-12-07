@@ -62,6 +62,7 @@ CLEARED = (
     "email_removed",      # 2026-12-05: the removed-address blocklist and its reasons — the operator's
     "contact_evidence",   # 2026-12-07 (P10.5): per-person evidence snippets — the operator's
     "contact_identity",   # 2026-12-07 (P10.5): logins and addresses that name one human — never public
+    "people_search",      # 2026-12-07 (P10.4): which company each people source searched, and when
 )
 
 

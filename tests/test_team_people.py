@@ -88,7 +88,7 @@ def test_save_labels_team_page_verified_and_yc_likely_and_confirms_unconfirmed(e
     r = tp._save(cid, [{"name": "Ajit Kumar", "title": "Founder & CEO", "url": "https://lytmus.ai/team"},
                        {"name": "Bharath Raj", "title": "Founding AI Engineer", "url": "https://lytmus.ai/team"}],
                  kind="team")
-    assert r == {"added": 1, "confirmed": 1}
+    assert r == {"added": 1, "confirmed": 1, "refreshed": 0}
     r = tp._save(cid, [{"name": "Praveen Yadav", "title": "Founder/CTO", "linkedin": None,
                         "url": "https://www.ycombinator.com/companies/lytmus"}], kind="yc")
     assert r["added"] == 1
@@ -99,6 +99,23 @@ def test_save_labels_team_page_verified_and_yc_likely_and_confirms_unconfirmed(e
     assert rows["Praveen Yadav"].affiliation == "likely-current" and rows["Praveen Yadav"].source == "yc-page"
     assert all(guardrails.is_ready(p) for p in rows.values())
     assert referrals.lead_channel("yc-page", "public-mention") == "team"
+
+
+def test_a_ready_person_seen_again_on_the_page_is_refreshed(engine):
+    # P10.4: the page re-read restarts their evidence clock (evidence.sync reads affiliation_checked_at)
+    old = utcnow() - timedelta(days=40)
+    with Session(engine) as s:
+        c = Company(name="Lytmus AI", website="https://lytmus.ai", domain="lytmus.ai")
+        s.add(c)
+        s.commit()
+        cid = c.id
+        s.add(Contact(company_id=cid, name="Ajit Kumar", source="site", affiliation="verified-current",
+                      affiliation_source="team-page", affiliation_checked_at=old))
+        s.commit()
+    r = tp._save(cid, [{"name": "Ajit Kumar", "title": "Founder & CEO", "url": "https://lytmus.ai/team"}], kind="team")
+    assert r == {"added": 0, "confirmed": 0, "refreshed": 1}
+    with Session(engine) as s:
+        assert s.exec(select(Contact)).one().affiliation_checked_at > old + timedelta(days=39)
 
 
 def test_queue_puts_companies_short_of_people_before_address_only(engine):

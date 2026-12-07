@@ -487,11 +487,11 @@ def _save(cid: int, people: list[dict], *, kind: str) -> dict:
     """Store new people (or confirm an unconfirmed row of the same name) through the guardrails."""
     from jobhunter.contacts import roles
 
-    added = confirmed = 0
+    added = confirmed = refreshed = 0
     with get_session() as session:
         c = session.get(Company, cid)
         if c is None:
-            return {"added": 0, "confirmed": 0}
+            return {"added": 0, "confirmed": 0, "refreshed": 0}
         rows = session.exec(select(Contact).where(Contact.company_id == cid)).all()
         by_name = {(k.name or "").lower(): k for k in rows if k.name}
         by_li = {(k.linkedin or "").rstrip("/").lower(): k for k in rows if k.linkedin}
@@ -510,6 +510,10 @@ def _save(cid: int, people: list[dict], *, kind: str) -> dict:
                                                      if p.get("linkedin") else None)
             if old is not None:
                 if old.affiliation in guardrails.READY:
+                    # seen again on the page today: the evidence clock restarts (P10.4; evidence.sync reads this)
+                    old.affiliation_checked_at = utcnow()
+                    session.add(old)
+                    refreshed += 1
                     continue
                 if old.affiliation == "generic":
                     continue
@@ -536,7 +540,7 @@ def _save(cid: int, people: list[dict], *, kind: str) -> dict:
         c.contacts_found_at = utcnow()
         session.add(c)
         session.commit()
-    return {"added": added, "confirmed": confirmed}
+    return {"added": added, "confirmed": confirmed, "refreshed": refreshed}
 
 
 # ZONULY ▸ yc scraping · people search · referrers ▸ people · contact discovery · email proof ▸ team_people.find_yc(): The company's active YC founders, when its domain is in the YC directory.

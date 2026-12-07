@@ -28,7 +28,7 @@ from sqlalchemy import bindparam, insert, update
 from sqlmodel import col, select
 
 from jobhunter import CONFIG
-from jobhunter.db import Company, Contact, ContactEvidence, ContactIdentity, get_session, init_db, utcnow
+from jobhunter.db import Company, Contact, ContactEvidence, ContactIdentity, Job, get_session, init_db, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -169,16 +169,24 @@ def recompute(company_ids: list[int] | None = None, now: datetime | None = None)
         contacts = s.exec(cq).all()
         ids = [c[0] for c in contacts]
         weights: dict[int, list[float]] = defaultdict(list)
+        open_urls: set[str] | None = None
         for i in range(0, len(ids), 20000):
             for e in s.exec(select(ContactEvidence.contact_id, ContactEvidence.source_type, ContactEvidence.weight,
                                    ContactEvidence.observed_at, ContactEvidence.activity_at,
-                                   ContactEvidence.expires_at).where(
+                                   ContactEvidence.expires_at, ContactEvidence.source_url).where(
                     col(ContactEvidence.contact_id).in_(ids[i:i + 20000]))).all():
+                if e[1] == "ats":            # named on a posting: counts while the posting is live
+                    if open_urls is None:
+                        open_urls = set(s.exec(select(Job.url).where(col(Job.closed_at).is_(None))).all())
+                    if e[6] not in open_urls:
+                        weights[e[0]].append(0.0)
+                        continue
                 weights[e[0]].append(weight_now(e[1], e[2], e[3], e[4], e[5], now))
         conf = {cid: confidence(weights.get(cid, [])) for cid in ids}
         tbl = Contact.__table__
-        s.execute(update(tbl).where(tbl.c.id == bindparam("cid")).values(employment_confidence=bindparam("conf")),
-                  [{"cid": cid, "conf": v} for cid, v in conf.items()])
+        if conf:                                 # a company with nobody yet: no rows, and executemany wants one
+            s.execute(update(tbl).where(tbl.c.id == bindparam("cid")).values(employment_confidence=bindparam("conf")),
+                      [{"cid": cid, "conf": v} for cid, v in conf.items()])
         by_company: dict[int, list] = defaultdict(list)
         for cid, comp, rc, role, quar, dnc, aff in contacts:
             if quar or dnc or aff == "generic":
@@ -201,7 +209,9 @@ def recompute_all() -> dict:
     from jobhunter import runs
 
     with runs.track_run("people.recompute", kind="enrich") as rec:
+        synced = sync()
         out = recompute()
+        out["synced"] = synced
         rec.absorb({"fetched": out["contacts"], "new": out["ready"]})
         rec.note(**out)
     return out
@@ -225,15 +235,27 @@ class Backfill:
     identities: list[dict]
     conflicts: int
     by_type: dict[str, int]
+    refresh: list[dict] = None             # existing rows seen again later: {"eid", observed_at, activity_at, …}
 
 
-def plan_backfill(contacts: list, have_ev: set[tuple], have_keys: dict[tuple, int]) -> Backfill:
-    """The evidence and identity rows the stored contact columns already justify (pure)."""
+def plan_backfill(contacts: list, have_ev, have_keys: dict[tuple, int], *, backfilled: bool | None = True) -> Backfill:
+    """The evidence and identity rows the stored contact columns already justify (pure).
+
+    `have_ev` is a set of (contact_id, source_type, source_url), or a dict of those keys -> (evidence id,
+    observed_at): with the dict, a row the contact's columns show was seen again later is refreshed (P10.4 sync:
+    a team page re-read today restarts its 30 days)."""
+    refresh: list[dict] = []
     ev: list[dict] = []
     ids: list[dict] = []
     conflicts = 0
     by_type: dict[str, int] = defaultdict(int)
     keys = dict(have_keys)
+    # a source that recorded its own row (people_store: the real org / page URL) already covers the signal the
+    # contact's columns imply: the same (contact, type) under another URL is the same sighting, not a second one
+    by_ct: dict[tuple, tuple] = {}
+    if isinstance(have_ev, dict):
+        for k in have_ev:
+            by_ct.setdefault((k[0], k[1]), k)
     for c in contacts:
         if c.affiliation == "generic":
             continue                                     # a role inbox, not a person
@@ -253,13 +275,27 @@ def plan_backfill(contacts: list, have_ev: set[tuple], have_keys: dict[tuple, in
         if c.source == "yc-page":
             sigs.append(("yc", "first_party_page", None, c.role, c.created_at or seen, None))
         for st, tos, url, text, obs, act in sigs:
-            if (c.id, st, url) in have_ev:
+            key = (c.id, st, url)
+            if key not in have_ev and (c.id, st) in by_ct:
+                key = by_ct[(c.id, st)]
+            if key in have_ev:
+                if isinstance(have_ev, dict):
+                    eid, old_obs = have_ev[key]
+                    if eid is not None and old_obs is not None and obs > old_obs + timedelta(minutes=1):
+                        w, exp = lifetime(st, obs, act)
+                        refresh.append({"eid": eid, "observed_at": obs, "activity_at": act, "expires_at": exp,
+                                        "weight": w})
+                        have_ev[key] = (eid, obs)
                 continue
             w, exp = lifetime(st, obs, act)
             ev.append({"contact_id": c.id, "source_type": st, "source_url": url, "evidence_text": (text or "")[:300] or None,
                        "observed_at": obs, "activity_at": act, "weight": w, "expires_at": exp, "tos_basis": tos,
-                       "backfilled": True})
-            have_ev.add((c.id, st, url))
+                       "backfilled": backfilled})
+            if isinstance(have_ev, dict):
+                have_ev[key] = (None, obs)
+                by_ct.setdefault((c.id, st), key)
+            else:
+                have_ev.add(key)
             by_type[st] += 1
         cand = []
         login = c.handle if c.source == "github" and c.handle else None
@@ -283,7 +319,7 @@ def plan_backfill(contacts: list, have_ev: set[tuple], have_keys: dict[tuple, in
                 ids.append({"contact_id": c.id, "key_type": kt, "key_value": v})
             elif owner != c.id:
                 conflicts += 1                           # the same human twice: a merge candidate
-    return Backfill(ev, ids, conflicts, dict(by_type))
+    return Backfill(ev, ids, conflicts, dict(by_type), refresh)
 
 
 def backfill(apply: bool = False) -> dict:
@@ -309,5 +345,40 @@ def backfill(apply: bool = False) -> dict:
     return out
 
 
+def sync(company_ids: list[int] | None = None) -> dict:
+    """P10.4: bring contact_evidence in step with what the contact rows say now — new rows for new signals, a
+    later sighting refreshes an old row — for these companies (all when None). Idempotent; the people engine
+    calls it after each company, the 05:00 job for everyone. Every older finder records evidence this way."""
+    init_db()
+    with get_session() as s:
+        q = select(Contact)
+        if company_ids is not None:
+            q = q.where(col(Contact.company_id).in_(company_ids))
+        contacts = s.exec(q).all()
+        ids = [c.id for c in contacts]
+        have_ev: dict[tuple, tuple] = {}
+        for i in range(0, len(ids), 20000):
+            for eid, cid, st, url, obs in s.exec(select(ContactEvidence.id, ContactEvidence.contact_id,
+                                                        ContactEvidence.source_type, ContactEvidence.source_url,
+                                                        ContactEvidence.observed_at).where(
+                    col(ContactEvidence.contact_id).in_(ids[i:i + 20000]))).all():
+                have_ev[(cid, st, url)] = (eid, obs)
+        have_keys = {(a, b): c for a, b, c in s.exec(select(ContactIdentity.key_type, ContactIdentity.key_value,
+                                                            ContactIdentity.contact_id)).all()}
+        plan = plan_backfill(contacts, have_ev, have_keys, backfilled=None)
+        for i in range(0, len(plan.evidence), 5000):
+            s.execute(insert(ContactEvidence.__table__), plan.evidence[i:i + 5000])
+        for i in range(0, len(plan.identities), 5000):
+            s.execute(insert(ContactIdentity.__table__), plan.identities[i:i + 5000])
+        if plan.refresh:
+            t = ContactEvidence.__table__
+            s.execute(update(t).where(t.c.id == bindparam("eid")).values(
+                observed_at=bindparam("observed_at"), activity_at=bindparam("activity_at"),
+                expires_at=bindparam("expires_at"), weight=bindparam("weight")), plan.refresh)
+        s.commit()
+    return {"contacts": len(contacts), "evidence": len(plan.evidence), "refreshed": len(plan.refresh or []),
+            "identities": len(plan.identities)}
+
+
 __all__ = ["add", "add_identity", "backfill", "bucket", "confidence", "coverage", "lifetime", "plan_backfill",
-           "recompute", "recompute_all", "weight_now", "READY_AT", "COVERAGE_STOP", "EVIDENCE"]
+           "recompute", "recompute_all", "sync", "weight_now", "READY_AT", "COVERAGE_STOP", "EVIDENCE"]
