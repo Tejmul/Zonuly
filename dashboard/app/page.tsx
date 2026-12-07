@@ -26,6 +26,7 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
 type Totals = {
   jobs: { jobs: number };
   companies_all: number;
+  companies_tracked?: number;
   contacts: { total: number; verified: number; by_affiliation?: Record<string, number> };
 };
 
@@ -269,7 +270,10 @@ export default function Landing() {
 
         <div className="relative z-10 border-t border-[var(--ground-line)]">
           <dl className="mx-auto grid max-w-6xl grid-cols-2 gap-y-7 px-6 py-8 sm:grid-cols-4">
-            <Stat label="Companies scraped" value={ov?.companies_all} />
+            <Stat
+              label={ov?.companies_all ? `Companies tracked · ${ov.companies_all.toLocaleString()} seen` : "Companies tracked"}
+              value={ov?.companies_tracked ?? ov?.companies_all}
+            />
             <Stat label="Contacts found" value={ov?.contacts.total} />
             <Stat label="Open roles tracked" value={ov?.jobs.jobs} />
             <Stat label="Emails verified" value={ov?.contacts.verified} />

@@ -28,15 +28,15 @@
 
 <table align="center">
 <tr>
-<td align="center" width="33%"><h3>55,049</h3><sub>contacts found · 45,857 of them people who could refer you</sub></td>
-<td align="center" width="33%"><h3>7,078</h3><sub>companies worth asking</sub></td>
-<td align="center" width="33%"><h3>248</h3><sub>addresses it will actually use</sub></td>
+<td align="center" width="33%"><h3>75,553</h3><sub>people found · 25,385 who could refer you today</sub></td>
+<td align="center" width="33%"><h3>10,794</h3><sub>companies tracked · of 19,933 seen</sub></td>
+<td align="center" width="33%"><h3>2,536</h3><sub>people with fresh proof they still work there</sub></td>
 </tr>
 </table>
 
 <p align="center">
   <b>That last number is not a bug. It is the entire point.</b><br>
-  <sub>Most outreach tools would mail all 55,049. This one refuses to send a single message it cannot prove will arrive.</sub>
+  <sub>Most outreach tools would mail all 75,553. This one will not hand over a name it cannot show still works there, at an address nobody guessed.</sub>
 </p>
 
 ---
@@ -54,6 +54,7 @@ That is a data problem wearing a motivation problem's clothes. This is the data 
 
 <table>
 <tr><td><b>12 Nov 2026</b></td><td>55,049 contacts found · 45,857 of them people · 248 proved reachable · 185 asked · and the author is still looking</td></tr>
+<tr><td><b>7 Dec 2026</b></td><td>75,553 people · 2,536 with fresh evidence they are still there · 4,189 roles open to a fresher or early-career engineer · still looking</td></tr>
 </table>
 
 > The honesty of the third number is the reason the first two are worth anything.
@@ -85,35 +86,33 @@ That is a data problem wearing a motivation problem's clothes. This is the data 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/numbers-dark.svg">
-    <img src="docs/assets/numbers.svg" alt="Of 45,857 people found, 248 have a proved address; 37,785 found addresses are kept unverified and never mailed" width="100%">
+    <img src="docs/assets/numbers.svg" alt="Of 75,553 people found, 25,385 work there now by their affiliation and 2,536 have fresh evidence at 0.8 or more; 111 addresses are proved, 33,571 found but unproved" width="100%">
   </picture>
 </p>
 
 | | Count | What it means |
 |---|---:|---|
-| **Contacts** | **55,049** | 45,857 people at target companies, each stored with where and how they were found · 9,192 company inboxes (hr@, jobs@) |
-| Confirmed current staff | 26,512 | Verified- or likely-current, with the evidence (profile, team page, org membership, live mailbox) |
-| Companies | 7,078 | 1,921 in **Bengaluru** · 620 in **Hyderabad** · the rest remote / abroad |
-| Open roles | 12,201 | 7,935 of them not senior — the fresher roles are what ZoNuLy hunts |
-| Remote roles | 6,817 | 589 of them open to someone working from India, the rest fenced to one country |
-| Communities | 108 | Slack and Discord rooms that post jobs, 39 with a job channel, found from public directories |
-| **Proved addresses** | **248** | SMTP-proved, delivered-to, or vendor SMTP-verified — the only addresses a mail may go to |
-| Addresses found, unproved | 37,785 | Seen on a page, a commit or a profile — kept as evidence, never shown, never mailed |
-| Address checks on record | 18,877 | Every verdict from [check-if-email-exists](https://github.com/reacherhq/check-if-email-exists), cached |
-| Interview reports | 49 | Glassdoor, Reddit and blog write-ups turned into prep on the company page |
+| **People** | **75,553** | Everyone found at a target company, each stored with where and how they were found |
+| Could refer today | 25,385 | Verified- or likely-current at an active company, a person and not an inbox |
+| **Still works there, with fresh evidence** | **2,536** | `employment_confidence` ≥ 0.8: a team page, an org membership, a recent commit, a live mailbox — each signal expires (P10.5) |
+| Companies tracked | 10,794 | Of 19,933 seen. The other 9,139 are listed apart with their reason: 4,772 quarantined (mostly a bare name with no site, roles or people), 4,047 rejected or overrated, 164 below the pay bar, 156 merged duplicates |
+| Open roles | 19,923 | 1,586 fresher and 2,603 early career (Associate, SDE-1, a plain title that asks under 3 years) — the rest are senior, need 3+ years or are not software |
+| Live ATS boards | 20,279 | Greenhouse, Lever, Ashby, Workable … read through their own public APIs |
+| Social leads | 608 | Bluesky, Hacker News, Mastodon and X posts that name a hiring company — a lead, never a job |
+| **Proved addresses** | **111** | Delivered to, replied from, or SMTP-proved. 248 in November: every address shaped like the person's name was removed on 5 Dec unless mail to it had arrived |
+| Found addresses | 33,571 | Published on a page, a profile or a posting, with the URL that proves it — unproved, never guessed |
+| Address checks on record | 19,750 | Every verdict from [check-if-email-exists](https://github.com/reacherhq/check-if-email-exists), cached |
 
-> Counts are the ones the live site serves, 12 Nov 2026 (address checks: the local database — the public snapshot carries none). The gap between *leads* and *proved addresses* is deliberate:
-> an address is only used once something proves it works — see [what makes it different](#what-makes-it-different).
+> Counts from `jobhunter/metrics.py` on the local database, 7 Dec 2026 — the same functions every dashboard page
+> calls, so no two pages disagree. *Tracked + held back = every company seen*; the Companies page lists both.
 
-**That gap is also the project's hardest open problem.** 37,785 addresses are on file and 248 are
-usable, because outbound port 25 is blocked on the machine that runs this, so the local SMTP prover
-answers `unknown` to almost everything. On 5 Nov this was measured rather than assumed: of **879**
-addresses checked, **0** came back verified, 2 invalid and 877 unknown. The two invalid results are
-the useful ones — they prove the checker works, and that the other 877 never reached a mail server
-at all. The addresses are not the bottleneck; the prover is.
-`scripts/try_verify.py` tests whether a given network can verify at all and refuses to run when it
-cannot, and `scripts/verify_queue.py` exports the best addresses for any bulk verifier's free tier
-and reads the result back in. Nothing is ever marked verified because it would be convenient.
+**The hard open problem moved.** It used to be proving addresses: outbound port 25 is blocked on the
+machine that runs this, so the local SMTP prover answers `unknown` to almost everything (measured on
+5 Nov: 879 checked, 0 verified, 877 unknown). Since December the harder one is *finding the person*:
+from 4 Dec every free web search engine began refusing `site:linkedin.com/in` queries, and that route
+went from 100–200 people a day to none. It is switched off on purpose now (`research.people_search_engines: false`),
+and people come from sources that are meant to be read: ATS postings, GitHub's API, the companies' own
+team pages, YC, Hugging Face, Bluesky profiles, Form D filings and Hacker News.
 
 ---
 
@@ -122,22 +121,20 @@ and reads the result back in. Nothing is ever marked verified because it would b
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.svg">
-    <img src="docs/assets/pipeline.svg" alt="Discover, admit, score, referrers, prove, draft, review, send — three gates drop what fails, with the reason logged" width="100%">
+    <img src="docs/assets/pipeline.svg" alt="Discover, admit, score, referrers, evidence, address, proof, CSV — three gates drop what fails, with the reason logged" width="100%">
   </picture>
 </p>
 
 | Stage | What happens |
 |---|---|
-| **Discover** | Funded, *underrated* startups and their open roles: ATS boards (Greenhouse, Lever, Ashby, Keka, Darwinbox, Zoho Recruit, Workable …), company careers pages, funding news, public LinkedIn job postings, India startup directories, and remote roles open to India from Himalayas. |
-| **Admission + guardrails** | One gate for every company: a real name, not a duplicate, not famous or overrated (big tech, unicorns, listed, raised ≥ $1B or valued ≥ $5B), not a staffing agency or body shop, pays a fresher at least ₹20 LPA, right city. Every extracted field passes its own validator before it is written; a refused value is logged with its reason. |
-| **Selection confidence** | Each role gets a 0–100 chance of selection with a band and an itemised, sourced breakdown. Two weight profiles — **India** (Bengaluru / Hyderabad, fresher eligibility, pay floor) and **Remote** — and hard blockers (visa, 3+ years, senior titles). |
-| **Decision brain** | Ranks companies into shortlists — the *best bets* — by P(offer), pay power and hiring proof. |
-| **Referrers** | People who work there *now*: the company's People tab (Apify, in the company's own city), GitHub org members and recent committers, team pages, talks, podcasts, bylines. A person counts only with evidence of current affiliation. |
-| **Prove the address** | Every address is checked with [check-if-email-exists](https://github.com/reacherhq/check-if-email-exists) or must come from a vendor SMTP check (valid, deliverable, not catch-all). Unproved addresses are kept, never shown, never mailed. |
-| **Needs brief + draft** | Reads the JD, the company's site and what their latest round is for, maps each need to the resume line that covers it, and writes a short, personal referral ask in the candidate's own voice. |
-| **Review + send** | A rule-based review gate approves or rejects every draft with its reason. Sending is capped at 25 a day, spread through the day, one ask per company. |
-| **Track** | Reads replies, bounces and opt-outs; classifies sentiment; turns "how about Friday 4pm?" into a calendar event; one threaded follow-up after silence. |
-| **Interview prep** | Scrapes candidate reports (Glassdoor, Reddit, blogs) for a company and turns them into prep points that name the reports behind them. |
+| **Discover** | Companies and their open roles: 20,000+ ATS boards read through their public APIs (Greenhouse, Lever, Ashby, Workable …), remote job feeds, funding news and SEC Form D, and social posts (Bluesky's public firehose, Mastodon, Hacker News "Who is hiring"). A post is a lead: it can admit a company and heat its board, but only the company's own board confirms a role. |
+| **Admission + guardrails** | One gate for every company: a real name, not a duplicate, not famous or overrated, not a staffing agency, software only, and pay that clears the floor. Every extracted field passes its own validator before it is written; a refused value is logged with its reason. |
+| **Role level** | Every role gets `fresher`, `early_career` or `not_eligible` from what the posting says — Senior, Lead, level II+, 3+ years, PhD-only and hardware roles stay out. Today's 10 and the CSV take both eligible levels, fresher first. |
+| **Selection + pay** | A 0–100 chance of selection with an itemised, sourced breakdown, and pay first: global remote roles from a $24K floor, $50K target. |
+| **Referrers** | People who work there *now*, found where they published themselves: recruiters on the posting, GitHub org members and recent committers, team and about pages, YC founders, HF org members, Bluesky bios. Each signal is a `contact_evidence` row with a weight and an expiry; a person is outreach-ready at 0.8. |
+| **The address** | Only an address the person published (a profile, a personal site, a team page, a posting) or one mail has reached. Commit-log addresses are identity keys, never exported. Name-shaped addresses are refused at the database. |
+| **Hand-off** | A 7-column CSV for the candidate's own mailer (n8n). ZoNuLy sends nothing. Every address in a sheet is never offered again; a bounce takes it off. |
+| **Track + prep** | Reads the mailer's results back, and turns interview reports (Glassdoor, Reddit, blogs) into prep points that name their sources. |
 
 ---
 
@@ -149,19 +146,20 @@ bounced, and Google blocked the inbox. One afternoon's convenience cost the send
 
 - Pattern filling is switched off everywhere.
 - A database hook (`db._only_verified_addresses`) refuses to put any address on a lead unless a proof row says it is safe.
-- An address found on a page or a commit is kept as *unverified* — useful evidence, never mailed.
+- An address found on a page or a profile is kept as *unverified* with the URL that proves it was published. It goes in the
+  hand-off CSV only as `found`, only when every filter passes (no shared inbox, no stale GitHub address, a current
+  affiliation), and the batch's bounce rate is watched: amber above 3 %, red above 5 %. A commit-log address never goes.
 - DNS lookups that time out are treated as *unknown*, never as "no mail server".
 
 **Evidence over vibes.** Every number on every page traces to a sentence someone wrote: the pay figure, the funding round,
 the reason a person is believed to work there, the reason a role scored 84.
 
-**Focus.** The pipeline works where the candidate wants to work. Right now that is **remote first, India second**
-(`focus.remote_first` in `config.yaml`): companies with a full-time, non-senior software role whose posting allows working
-from India go first in the people step, Apify credit and every fill queue, then **Bengaluru and Hyderabad**
-(`focus.cities`). A remote posting that states its pay has to reach $50k a year; one that states none is kept.
+**Focus.** The pipeline works where the candidate wants to work. Right now that is **global remote, pay first**:
+full-time software roles that can be done from India, a $24K floor and a $50K target, no visa work — apply first, then
+ask for a referral. The India lane (Bengaluru and Hyderabad, ₹20 LPA proved) is kept as a switch.
 
-**Budget-aware.** Paid sources (Apify) run behind a ledger, a 24-hour cache, a daily pace and a hard monthly stop read from
-the provider's own usage before every purchase.
+**Budget-aware.** It runs on $0: free model tiers only, free API keys inside their free credit, and every paid source
+(Apify, the official X API) off behind a ledger and a hard monthly stop until the owner says otherwise.
 
 ---
 
@@ -170,9 +168,10 @@ the provider's own usage before every purchase.
 Not the scraping. Scraping is the easy half. These are the problems that took the real work.
 
 **Proving a stranger still works somewhere.** A LinkedIn headline is a claim, a GitHub commit is a
-timestamp, a team page is a cache. None of them is proof on its own. Affiliation is a verdict with a
-source attached — `verified-current`, `likely-current`, `unconfirmed` — and a company mailbox that
-accepts mail outranks a profile that merely asserts.
+timestamp, a team page is a cache. None of them is proof on its own, and all of them go stale. So each
+is a weighted signal with an expiry — a team page counts for 30 days, a commit fades to nothing over a
+year — and confidence is `1 − Π(1 − wᵢ)` over what is still fresh. A company's people coverage
+(engineers, a manager, a recruiter, a founder) says when to stop looking there.
 
 **Proving an address without sending anything to it.** Every address carries a verdict from an SMTP
 conversation that never delivers a message. The failure modes are where the subtlety lives: a
@@ -190,6 +189,11 @@ figure at all is held out of every outreach list rather than guessed at.
 description happens to contain the word *remote-friendly*. Each of those was a real posting that got
 through an earlier version, and each one is now a named test case.
 
+**Finding people without scraping a search engine.** The easy route — ask a web search engine for
+`"Company" engineer site:linkedin.com/in` — worked until the engines started enforcing their terms.
+Rather than rotate around the blocks, the system stopped asking, and reads what people and companies
+publish to be read: official APIs, first-party pages and public records, each tagged with that basis.
+
 **Refusing to grow the number.** Every gate in this system makes the output smaller. The temptation
 to loosen one — to mail the unproved address, to count the unpriced company, to label a guess
 *verified* — is constant, and giving in once costs the sending domain. The guard that refuses a
@@ -202,12 +206,12 @@ forget is not a rule.
 
 | | |
 |---|---|
-| 🛡️ **Proved addresses only** | No mail to a guessed or unproved address, ever. |
-| ✋ **A review gate** | Every cold draft is approved or rejected by rules, with the reason logged. |
-| 📉 **Send caps** | 25 a day, spread through the day — never a burst. |
-| 🔎 **Confidence labels** | Every lead and number says how sure it is and why. |
-| 🔒 **No personal accounts for scraping** | Public guest pages and separate tokens only. |
-| ♻️ **Nothing is deleted** | Junk is quarantined, duplicates merged, both undoable. |
+| 🛡️ **Never a guessed address** | No pattern filling, no name-shaped address without delivery; refused in the database write path. |
+| 📤 **ZoNuLy sends nothing** | It hands a CSV to the candidate's own mailer; an address in any sent sheet is never offered again. |
+| 🔎 **Confidence labels** | Every lead and number says how sure it is and why; a person needs fresh evidence to be outreach-ready. |
+| 🔒 **No personal accounts for scraping** | Public pages, official APIs and separate tokens only; no logged-in LinkedIn or X automation. |
+| ♻️ **Nothing is deleted** | Junk is quarantined, duplicates merged, both undoable — and listed in the UI with their reason. |
+| 💾 **One tested backup** | A nightly, restore-tested database backup, and another before any schema or bulk change. |
 
 ---
 
@@ -217,15 +221,13 @@ A black-and-white Next.js dashboard (light and dark) over the FastAPI backend:
 
 | Page | |
 |---|---|
-| **Overview** | Pipeline counts and what moved today |
-| **★ India** | Every guardrail-passing Bengaluru and Hyderabad company, hand-picked rows first |
-| **Atlas** | Filters (field, location, round, funded within) and a ranked, explainable network of why each company scored |
-| **Best bets** | The decision brain's shortlists, India and Remote |
-| **Company page** | Hiring proof, the best role, leads to reach, warm paths, pay power, **interview prep** |
-| **Leads** | The referrers, with their affiliation evidence |
-| **Queue / Outreach** | Drafts and their review verdicts, the send pipeline, every thread with its reply sentiment |
-| **Calendar** | Calls, assessments and interviews read out of replies |
-| **Health** | Hourly audit: fill rates, rejects by reason, channel health, stall alerts |
+| **Today** | Today's 10 roles to apply to, the latest CSV, and the last batch's bounce rate (verified vs found) |
+| **Companies** | Tracked companies (complete, then being filled with what each lacks) and a **Held back** tab listing every other row with why |
+| **Company page** | Hiring proof, the best role, people with their evidence, pay power, **interview prep** |
+| **Leads** | The referrers, with their affiliation evidence and hand-off batch |
+| **★ India** | The India lane: every guardrail-passing Bengaluru and Hyderabad company |
+| **Atlas / Graph** | Filters and a ranked, explainable network of why each company scored |
+| **Scrapers / Health** | Every source's runs, green / amber / red / grey with the fix; sources switched off by policy say so |
 
 ---
 
@@ -241,11 +243,12 @@ A black-and-white Next.js dashboard (light and dark) over the FastAPI backend:
 - **Backend:** Python 3.12, FastAPI, SQLModel on SQLite (WAL), httpx
 - **Frontend:** Next.js, React, Tailwind, GSAP
 - **Models:** OpenRouter aliases behind a spend ledger and daily caps — no local model runtime
-- **Research channels:** Jina Reader, Exa (hosted MCP via mcporter), GitHub API, yt-dlp — installed with [Agent Reach](https://github.com/Panniantong/Agent-Reach)
-- **Paid data:** Apify (People tab, lead databases, job boards) behind a ledger, cache and monthly stop
+- **Research channels:** Jina Reader, Exa, GitHub API, yt-dlp — installed with [Agent Reach](https://github.com/Panniantong/Agent-Reach), public routes only
+- **Social:** Bluesky Jetstream, Mastodon tag timelines, Hacker News (Algolia) — posts become leads, never jobs
+- **Paid data:** Apify and the official X API, off behind a ledger, cache and monthly stop
 - **Address proof:** [check-if-email-exists](https://github.com/reacherhq/check-if-email-exists) (Reacher CLI), SOCKS5-ready
-- **Mail:** Gmail and Zoho over SMTP / IMAP
-- **Scheduling:** macOS launchd — a 10-minute tick, a paced send agent, an hourly audit
+- **Hand-off:** a 7-column CSV for the candidate's own n8n mailer; results read back in
+- **Scheduling:** macOS launchd, one job per entry in `config.yaml schedule:` (IST); `run.py schedule check` must say *aligned*
 - **Knowledge graph:** every table mirrored into a graph with full-text search (NetworkX)
 
 ---
@@ -263,8 +266,10 @@ python scripts/run.py serve               # API on :8000
 # dashboard
 cd dashboard && npm install && npm run dev   # http://localhost:3000
 
-# run it on a schedule (macOS)
-python scripts/run.py tick install        # 10-minute tick, send agent, hourly audit
+# run it on a schedule (macOS) — the timetable is config.yaml schedule:
+python scripts/run.py schedule plan       # every job: when, budget, lock, loaded
+python scripts/run.py schedule install tick.free poll.hot people.recompute backup
+python scripts/run.py schedule check      # must print "aligned"
 ```
 
 ---
@@ -272,15 +277,15 @@ python scripts/run.py tick install        # 10-minute tick, send agent, hourly a
 ## Everyday commands
 
 ```bash
-python scripts/run.py selection top                  # best roles by selection confidence
+python scripts/run.py csv make --dry-run             # the 7-column CSV: who would go in, and why the rest did not
+python scripts/run.py csv make                       # write it to data/csv_generated/ and record the batch
+python scripts/run.py csv results <file>             # read the mailer's results back: sent, bounced
+python scripts/run.py people evidence                # evidence by source, people at 0.8, companies covered
+python scripts/run.py people recompute               # confidence and coverage now (05:00 daily on its own)
+python scripts/run.py health                         # every source: green / amber / red / grey, with the fix
+python scripts/run.py doctor                         # keys, switches, policy warnings
 python scripts/run.py research company "Acme AI"     # evidence-linked company research
-python scripts/run.py outreach preflight             # launch checklist, red / amber / green with the fix
 python scripts/run.py kg search "warmth"             # search the project knowledge graph
-
-python scripts/verified_sprint.py --dry-run          # the ranked Bengaluru / Hyderabad targets and the spend
-python scripts/export_referrals_csv.py               # the mail-merge CSV: proved addresses only, nothing already sent
-python scripts/email_audit.py                        # real / guessed / duplicate audit of every address
-python scripts/email_audit_reacher.py                # prove addresses with check-if-email-exists
 ```
 
 ---
@@ -288,7 +293,7 @@ python scripts/email_audit_reacher.py                # prove addresses with chec
 ## The knowledge graph
 
 The database carries a graph of everything — every company, role, person and email, plus the project's own decisions,
-gaps and session history — so any question has a path to its evidence. On 25 Nov 2026 it held 92,291 nodes and 296,725 edges.
+gaps and session history — so any question has a path to its evidence. On 7 Dec 2026 it held 111,992 nodes and 351,267 edges.
 
 ```bash
 python scripts/run.py kg build                       # reload context + sync data + BRIEF.md + viewer
@@ -303,9 +308,10 @@ Open `knowledge/graph.html` for the visual; `knowledge/BRIEF.md` is the generate
 
 ## Configuration
 
-Everything tunable lives in [`config.yaml`](config.yaml): remote-first focus and the focus cities, targeting (famous names, funding and valuation
-ceilings, the ₹20 LPA floor), selection weights per market, the decision brain's pools, send caps, tick budgets, Apify
-pace and monthly stop, model aliases. Secrets live only in `.env`.
+Everything tunable lives in [`config.yaml`](config.yaml): the focus and the India switch, targeting (famous names, funding and
+valuation ceilings, pay floors), the role levels (`eligibility:`), evidence weights and lifetimes (`people.evidence`), the CSV
+rules (`csv:`, including `min_employment_confidence`), the schedule, source switches and policy switches
+(`research.people_search_engines`, `research.x_session_enabled`), model aliases. Secrets live only in `.env`.
 
 ---
 
@@ -314,10 +320,14 @@ pace and monthly stop, model aliases. Secrets live only in `.env`.
 ```
 jobhunter/
   scrapers/      ATS boards, careers pages, funding feeds, India job postings
-  contacts/      referrer discovery, affiliation evidence, address proof (reacher.py)
+  contacts/      referrer discovery, evidence and confidence (evidence.py), address proof (reacher.py)
   actors/        Apify sources: People tab, lead databases, job boards — budgeted and cached
   research/      search, page reading, GitHub, YouTube
-  outreach/      drafting, the review gate, sending, tracking, follow-ups
+  outreach/      drafting and the review gate (sending is the candidate's own mailer)
+  csvout.py      the 7-column CSV hand-off and its rules
+  fresher.py     the role level: fresher | early_career | not_eligible
+  social.py      social posts as leads (Bluesky, Mastodon, HN, X)
+  metrics.py     every count any page shows
   admission.py   the one gate every company passes
   guardrails.py  one validator per field, called by every write path
   interviews.py  interview reports and prep for the company page
@@ -326,6 +336,7 @@ jobhunter/
   remote_boards.py  remote fresher and intern roles open to someone in India
   communities.py    Slack and Discord rooms that post jobs, from public directories
   tick.py        the scheduled run: leads first, companies after
+  schedule.py    the launchd timetable from config.yaml
   api.py         FastAPI
 dashboard/       Next.js dashboard
 scripts/         CLI (run.py), sprint, CSV export, audits, snapshot builder, smoke test
@@ -340,7 +351,8 @@ tests/           pytest
 
 The public instance serves a snapshot, never the live database: `scripts/make_demo_db.py` empties the private tables
 (inbound mail, address checks, model spend, cached pages), masks addresses, and stamps the snapshot with its commit and
-schema. CI rebuilds the environment from the lockfile and runs `scripts/smoke.py` against it on every push.
+schema; the people evidence and identity tables never leave the machine. CI rebuilds the environment from the lockfile
+and runs `scripts/smoke.py` against it on every push.
 
 ```bash
 python scripts/make_demo_db.py            # -> demo.db.gz
@@ -351,13 +363,17 @@ python scripts/smoke.py --db demo.db
 
 ## Roadmap
 
-- [x] Proved-addresses-only, enforced in the database
-- [x] Bengaluru + Hyderabad focus across every queue
+- [x] Proved-addresses-only, enforced in the database; name-shaped addresses refused
 - [x] Interview prep on the company page
-- [x] Budgeted Apify sprint for verified referrers at the best bets
+- [x] Global remote, pay first; the India lane kept as a switch
+- [x] The 7-column CSV hand-off; ZoNuLy sends nothing
+- [x] Social posts as leads: Bluesky, Mastodon, Hacker News
+- [x] Role levels: fresher and early career
+- [x] Evidence that a person still works there, with expiry, and company people coverage
+- [ ] People from the sources that are meant to be read: ATS recruiters, GitHub's API, team pages, personal sites, YC, HF, Bluesky, OpenAlex, Form D
+- [ ] Agent Reach on its safe channels only, with Exa and Jina inside their free tiers
+- [ ] Manual LinkedIn and X helpers: a daily list of links, a paste form, no automation
 - [ ] Address proof from a port-25 server, so Gmail / Google Workspace / Microsoft addresses can be checked
-- [x] Remote first: roles open to India from Himalayas and the job boards, Apify buying for them first
-- [ ] Sending, restarted on proved addresses only, 25 a day across warmed-up inboxes
 
 ---
 

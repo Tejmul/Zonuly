@@ -1457,6 +1457,15 @@ def company_network(include_rejects: bool = False, include_incomplete: bool = Fa
 
 
 # ZONULY ▸ api route GET /api/companies/filling · enrichment ▸ api · fastapi controllers ▸ api.companies_filling(): The companies still being filled — not yet complete — each with the parts it is
+@app.get("/api/companies/held")
+def companies_held(limit: int = Query(10000, le=25000)) -> dict:
+    """Every company row the app does not track, with why: merged, quarantined, below the pay bar, rejected,
+    overrated (2026-12-07). Tracked + held back = every company scraped."""
+    from jobhunter import network
+
+    return network.held_back(limit=limit)
+
+
 @app.get("/api/companies/filling")
 def companies_filling(limit: int = Query(2000, le=10000)) -> dict:
     """The companies still being filled — not yet complete — each with the parts it is

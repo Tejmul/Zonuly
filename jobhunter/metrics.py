@@ -126,6 +126,12 @@ def companies_tracked(session) -> int:
     return session.exec(select(func.count()).select_from(Company).where(TRACKED)).one()
 
 
+def companies_held_back(session) -> int:
+    """Company rows the app does not track (2026-12-07): merged, quarantined, below the pay bar, rejected,
+    overrated — listed on the Companies page's Held back tab. scraped_all = tracked + held_back."""
+    return session.exec(select(func.count()).select_from(Company).where(~TRACKED)).one()
+
+
 def companies_complete(session) -> int:
     """Tracked companies that pass the complete bar (guardrails.complete_bar): website, a
     description that passes, hiring proof, a ready referrer with an address."""
@@ -148,6 +154,7 @@ def all_metrics(session) -> dict[str, int]:
         "verified_addresses": verified_addresses(session),
         "companies_scraped_all": companies_scraped_all(session),
         "companies_tracked": companies_tracked(session),
+        "companies_held_back": companies_held_back(session),
         "companies_complete": companies_complete(session),
         "companies_being_filled": companies_being_filled(session),
         "companies_with_address": companies_with_address(session),
@@ -374,7 +381,7 @@ def funnel(session) -> list[dict]:
     return out
 
 
-__all__ = ["HAS_ADDRESS", "people_evidence", "IS_PERSON", "TRACKED", "address_counts_by_company", "all_metrics",
+__all__ = ["HAS_ADDRESS", "people_evidence", "companies_held_back", "IS_PERSON", "TRACKED", "address_counts_by_company", "all_metrics",
            "companies_being_filled", "companies_complete", "companies_scraped_all", "companies_tracked",
            "companies_with_address", "has_address", "is_tracked", "people_total", "people_with_address", "referrals",
            "ready_referrers", "shown_address", "verified_addresses",
