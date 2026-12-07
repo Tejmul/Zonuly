@@ -1213,8 +1213,10 @@ people:
     search_per_min: 20          # search API: GitHub allows 30
     min_remaining: 200          # stop a pass when the hour's core budget falls under this
   engine:
-    intervals_days: {ats: 1, github: 14, team: 30, yc: 30}   # a source is not re-run on a company inside this
-    budget_seconds: {ats: 300, github: 3600, team: 4500, yc: 900}   # team + yc share people.team_pages (5,400 s)
+    intervals_days: {ats: 1, github: 14, team: 30, site: 30, yc: 30, hf: 30, bsky: 30, openalex: 60, formd: 90, hn: 7}   # a source is not re-run on a company inside this
+    budget_seconds: {ats: 300, github: 3600, team: 4500, site: 900, yc: 600, hf: 900, bsky: 900, openalex: 600, formd: 300, hn: 300}   # team + site = people.team_pages (5,400 s); yc … hn = people.socialbios (3,600 s)
+  hf:
+    max_members: 60             # Hugging Face org members read per company
 
 csv:
   # P10.5 (2026-12-07, his answer "0.8 (brief)"): a person goes in the CSV only at employment_confidence ≥ this
@@ -1303,7 +1305,8 @@ schedule:
     audit:          {label: com.zonuly.audit, command: [audit, run], minutes: [55], budget_seconds: 300, lock: none, log: audit-run, enabled: true}
     people.ats:     {label: com.zonuly.people.ats, command: [schedule, run, people.ats], minutes: [48], budget_seconds: 300, lock: data/people-ats.lock, enabled: true}   # P10.4: names on postings, no network
     people.github:  {label: com.zonuly.people.github, command: [schedule, run, people.github], every_hours: 2, minute: 42, budget_seconds: 3600, lock: data/people-github.lock, enabled: true}   # P10.4: core ≤ 1/s, search ≤ 20/min
-    people.team_pages: {label: com.zonuly.people.team_pages, command: [schedule, run, people.team_pages], every_hours: 3, minute: 27, budget_seconds: 5400, lock: data/people-team.lock, enabled: true}   # P10.4: team / about pages, then YC
+    people.team_pages: {label: com.zonuly.people.team_pages, command: [schedule, run, people.team_pages], every_hours: 3, minute: 27, budget_seconds: 5400, lock: data/people-team.lock, enabled: true}   # P10.4: team / about pages, then personal sites
+    people.socialbios: {label: com.zonuly.people.socialbios, command: [schedule, run, people.socialbios], at: "03:34", budget_seconds: 3600, lock: data/people-socialbios.lock, enabled: true}   # P10.4: YC, HF, Bluesky, OpenAlex, Form D, HN
     people.recompute: {label: com.zonuly.people.recompute, command: [schedule, run, people.recompute], at: "05:00", budget_seconds: 1200, lock: data/people-recompute.lock, enabled: true}   # P10.5
     backup:         {label: com.zonuly.backup, command: [backup], at: "00:30", budget_seconds: 1200, lock: data/backup.lock, enabled: true}
     feeds.fast:     {label: com.zonuly.feeds.fast, command: [schedule, run, feeds.fast], every_hours: 2, minute: 15, budget_seconds: 600, lock: data/feeds.lock, enabled: true}     # P3 (jobhunter/feeds.py)

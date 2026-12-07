@@ -319,7 +319,8 @@ RUNNERS: dict[str, str] = {
     "people.recompute": "jobhunter.contacts.evidence:recompute_all",     # P10.5: confidence, coverage, expiry
     "people.ats": "jobhunter.contacts.engine:run_ats",                # P10.4: names on the company's own postings
     "people.github": "jobhunter.contacts.engine:run_github",          # P10.4: org members, committers, profiles
-    "people.team_pages": "jobhunter.contacts.engine:run_team_pages",  # P10.4: team / about pages, then YC pages
+    "people.team_pages": "jobhunter.contacts.engine:run_team_pages",  # P10.4: team / about pages, then personal sites
+    "people.socialbios": "jobhunter.contacts.engine:run_socialbios",  # P10.4: YC, HF, Bluesky, OpenAlex, Form D, HN
 }
 
 #: job -> scrape_run kind
@@ -327,7 +328,8 @@ RUN_KIND = {"poll.hot": "scrape", "poll.warm": "scrape", "poll.cold": "scrape", 
             "funding.rss": "discover", "funding.formd": "discover", "index.discover": "discover",
             "today10": "export", "social.mastodon": "scrape", "social.hn": "scrape", "social.x_api": "scrape", "social.x": "scrape",
             "social.classify": "enrich", "people.recompute": "enrich",
-            "people.ats": "enrich", "people.github": "enrich", "people.team_pages": "enrich"}
+            "people.ats": "enrich", "people.github": "enrich", "people.team_pages": "enrich",
+            "people.socialbios": "enrich"}
 
 
 def run_job(name: str) -> dict:

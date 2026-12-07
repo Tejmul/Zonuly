@@ -93,6 +93,56 @@ class Found:
         return out
 
 
+class Gap:
+    """At most one request every ``seconds`` (per key: a host, an API)."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self._last: dict[str, float] = {}
+        self.calls = 0
+
+    def wait(self, key: str = "") -> None:
+        import time
+
+        delay = self._last.get(key, 0.0) + self.seconds - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        self._last[key] = time.monotonic()
+        self.calls += 1
+
+
+UA = "ZoNuLy-people/1.0 (+https://github.com/Tejmul/Zonuly)"
+
+
+def get_json(url: str, gap: Gap | None = None, key: str = "", **params) -> object | None:
+    """GET → JSON, or None on any failure (a dead call must not end a pass)."""
+    import httpx
+
+    if gap is not None:
+        gap.wait(key)
+    try:
+        r = httpx.get(url, params=params or None, headers={"User-Agent": UA, "Accept": "application/json"},
+                      timeout=20, follow_redirects=True)
+    except Exception as e:  # noqa: BLE001
+        log.debug("people get %s: %s", url, e)
+        return None
+    if r.status_code != 200:
+        return None
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
+def city_lock(company: Company) -> list[str] | None:
+    """The location filter for this company's people (2026-10-19): an India company that is not a remote target
+    keeps only people in its city. A source whose profiles carry no location cannot honour it and is skipped."""
+    from jobhunter.actors.people import city_locations
+    from jobhunter.db import is_remote_company
+
+    return None if is_remote_company(company) else city_locations(company.city)
+
+
 def _name_key(name: str | None) -> str:
     return " ".join((name or "").lower().split())
 
@@ -234,10 +284,11 @@ def save(company_id: int, people: list[Found]) -> dict:
                 stats["skipped"] += 1
                 continue
             v = roles.classify(f.role or f.bio, name=g.get("name"), email=f.email)
-            if v.role_class == "other" and f.source == "github" and (f.org_member or f.last_commit_at):
+            if v.role_class == "other" and ((f.source == "github" and (f.org_member or f.last_commit_at))
+                                            or f.source == "hf"):
                 # no title, but they are in the company's GitHub org: an engineer, on that evidence
                 v = roles.RoleVerdict("engineer", v.seniority, roles.RANKS.get("engineer", roles.DEFAULT_RANK),
-                                      "in the company's GitHub org", "source")
+                                      "in the company's GitHub / Hugging Face org", "source")
             row = Contact(
                 company_id=company_id, name=g["name"], role=f.role, github=f.github, linkedin=f.linkedin,
                 x_handle=f.x_handle, source=f.source, confidence="scraped", handle=g.get("handle") or f.login,
@@ -260,4 +311,4 @@ def save(company_id: int, people: list[Found]) -> dict:
     return stats
 
 
-__all__ = ["Found", "Signal", "save"]
+__all__ = ["Found", "Gap", "Signal", "UA", "city_lock", "get_json", "save"]
