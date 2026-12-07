@@ -18,22 +18,22 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-#: The live site's snapshot on 12 Nov 2026 (checks and graph: jobhunter.db). Keep in step with the table in README.md.
+#: jobhunter.db on 7 Dec 2026, every count from jobhunter/metrics.py. Keep in step with the table in README.md.
 NUMBERS = {
-    "date": "12 Nov 2026",
-    "leads": 45_857,
-    "current": 26_512,        # affiliation verified-current + likely-current
-    "found": 37_785,          # contact.email_unverified set — kept, never shown, never mailed
-    "proved": 248,            # contact.email_status = real
-    "companies": 7_078,
-    "bengaluru": 1_921,
-    "hyderabad": 620,
-    "roles": 12_201,
-    "fresher": 7_935,         # not is_senior
-    "best_bets": 250,
-    "checks": 18_877,
-    "nodes": 79_015,
-    "edges": 253_599,
+    "date": "7 Dec 2026",
+    "leads": 75_553,          # metrics.people_total
+    "current": 25_385,        # metrics.ready_referrers: verified- or likely-current, a person, at an active company
+    "confident": 2_536,       # employment_confidence ≥ 0.8 (P10.5 evidence)
+    "found": 33_571,          # contact.email_unverified, no proved address
+    "proved": 111,            # metrics.verified_addresses
+    "companies": 10_794,      # metrics.companies_tracked
+    "scraped": 19_933,        # metrics.companies_scraped_all
+    "roles": 19_923,          # open roles
+    "eligible": 4_189,        # fresher 1,586 + early career 2,603
+    "boards": 20_279,         # live ATS boards
+    "checks": 19_750,
+    "nodes": 111_992,
+    "edges": 351_267,
 }
 
 THEMES = {
@@ -168,7 +168,7 @@ def numbers(t: dict) -> Canvas:
     scale = W / N["leads"]
 
     c.text(L, 34, "PEOPLE", size=11, fill=t["ink3"], family=MONO, spacing="1")
-    c.text(1160, 34, f"live site · {N['date']}", size=12, fill=t["ink3"], family=MONO, anchor="end")
+    c.text(1160, 34, f"jobhunter.db · {N['date']}", size=12, fill=t["ink3"], family=MONO, anchor="end")
 
     # bar 1: everyone found, and the part with evidence of working there now
     y = 52
@@ -178,8 +178,8 @@ def numbers(t: dict) -> Canvas:
     c.text(L + 12, y + 21, n(N["leads"]), size=15, weight=700)
     c.text(L + 12 + 70, y + 21, "people at target companies, each with where they were found", size=14, fill=t["ink2"])
     c.line(L + cw, y + 31, L + cw, y + 46, stroke=t["ink2"])
-    c.text(L + cw - 6, y + 60, f"{n(N['current'])} work there now — profile, team page, org membership or live mailbox on file",
-           size=13, fill=t["ink2"], anchor="end")
+    c.text(L + cw + 8, y + 60, f"{n(N['current'])} work there now by their affiliation · {n(N['confident'])} with fresh evidence at 0.8 or more",
+           size=13, fill=t["ink2"])
 
     # bar 2: the same population, by what is known about the address
     y = 162
@@ -190,19 +190,18 @@ def numbers(t: dict) -> Canvas:
     c.rect(L + 1, y + 1, fw - 1, 29, t["mid"])
     c.rect(L + 1, y + 1, pw, 29, t["ink"])
     c.text(L + pw + 12, y + 21, n(N["proved"]), size=15, weight=700)
-    c.text(L + pw + 12 + 44, y + 21, "proved — the only addresses a mail may go to", size=14, fill=t["ink2"])
+    c.text(L + pw + 12 + 44, y + 21, "proved deliverable — name-shaped addresses removed 5 Dec", size=14, fill=t["ink2"])
     c.line(L + fw, y + 31, L + fw, y + 46, stroke=t["ink2"])
-    c.text(L + fw - 6, y + 60, f"{n(N['found'])} addresses found on pages, commits and profiles — kept unverified, never shown, never mailed",
-           size=13, fill=t["ink2"], anchor="end")
-    c.text(L + fw + 8, y + 60, f"{n(N['leads'] - N['found'])} with no address yet", size=13, fill=t["ink3"])
+    c.text(L + fw + 8, y + 60, f"{n(N['found'])} found on a page or profile, unproved · {n(N['leads'] - N['found'])} with no address yet",
+           size=13, fill=t["ink2"])
 
     # the rest of the exhibit, as a row of figures
     y = 284
     c.line(L, y - 30, L + W, y - 30, stroke=t["line"])
     cols = [
-        (n(N["companies"]), "companies", f"{n(N['bengaluru'])} Bengaluru · {n(N['hyderabad'])} Hyderabad"),
-        (n(N["roles"]), "open roles", f"{n(N['fresher'])} of them not senior"),
-        (n(N["best_bets"]), "best bets", "the decision brain's shortlist"),
+        (n(N["companies"]), "companies tracked", f"of {n(N['scraped'])} seen"),
+        (n(N["roles"]), "open roles", f"{n(N['eligible'])} fresher or early career"),
+        (n(N["boards"]), "live ATS boards", "polled by their own public APIs"),
         (n(N["checks"]), "address checks", "every SMTP verdict, cached"),
         (n(N["nodes"]), "graph nodes", f"{n(N['edges'])} edges · every table and decision"),
     ]
@@ -220,30 +219,31 @@ def numbers(t: dict) -> Canvas:
 # --------------------------------------------------------------------------- pipeline
 
 def pipeline(t: dict) -> Canvas:
-    c = Canvas(1200, 362, t, "The pipeline: discover, admit, score, find referrers, prove the address, draft, review, send; "
-                             "three gates drop what fails, with the reason logged")
+    c = Canvas(1200, 362, t, "The pipeline: discover, admit, score, find referrers, weigh the evidence, find a published "
+                             "address, prove it, hand off a CSV; three gates drop what fails, with the reason logged")
     c.arrow_defs()
     stages = [
-        ("Discover", False, "ATS boards, careers pages, funding news"),
+        ("Discover", False, "ATS boards, feeds, funding, social leads"),
         ("Admit", True, "one gate for every company"),
-        ("Score", False, "selection odds, 0–100, itemised"),
-        ("Referrers", False, "people who work there now"),
-        ("Prove", True, "SMTP check on every address"),
-        ("Draft", False, "needs brief → the ask, in your voice"),
-        ("Review", True, "rules approve or reject, with reason"),
-        ("Send", False, "25 a day, spread out, one per company"),
+        ("Score", False, "fresher or early career, pay first"),
+        ("Referrers", False, "ATS, GitHub, team pages, YC"),
+        ("Evidence", True, "still works there, 0.8 or more"),
+        ("Address", False, "one the person published"),
+        ("Proof", True, "never guessed, never name-shaped"),
+        ("CSV", False, "seven columns; your mailer sends"),
     ]
-    moves = ["company", "company + roles", "role · odds", "person + evidence", "proved address", "draft", "approved", ""]
-    drops = {1: "refused: famous, body shop, < ₹20 LPA, wrong city",
-             4: "unproved: kept, never shown, never mailed",
-             6: "rejected: the reason goes to autoreview.log"}
+    moves = ["company", "company + roles", "eligible role", "person + signals", "confident person", "address + proof",
+             "CSV row", ""]
+    drops = {1: "refused: famous, body shop, below the pay floor",
+             4: "held: stale or no evidence",
+             6: "refused at the database, with the reason"}
 
     L, R, Y = 70, 1130, 150
     step = (R - L) / (len(stages) - 1)
     xs = [L + round(i * step) for i in range(len(stages))]
 
     c.text(40, 34, "PIPELINE", size=11, fill=t["ink3"], family=MONO, spacing="1")
-    c.text(1160, 34, "tick every 10 min · launchd", size=12, fill=t["ink3"], family=MONO, anchor="end")
+    c.text(1160, 34, "launchd · the timetable is config.yaml", size=12, fill=t["ink3"], family=MONO, anchor="end")
 
     # the track
     for i in range(len(xs) - 1):
@@ -272,7 +272,7 @@ def pipeline(t: dict) -> Canvas:
     # replies come back in
     xe = xs[-1]
     c.path(f"M{xe} {Y+14}V{Y+126}H{xs[5]}V{Y+16}", stroke=t["ink3"], sw=1.2, fill="none", dash="4 3", marker=True)
-    c.text((xe + xs[5]) / 2, Y + 146, "replies read back in: sentiment, a calendar event, one follow-up after silence", size=12, fill=t["ink3"], anchor="middle")
+    c.text(xe, Y + 146, "results read back: sent is never offered again, a bounce removes the address", size=12, fill=t["ink3"], anchor="end")
 
     c.line(40, 322, 1160, 322, stroke=t["line"])
     c.text(40, 346, "Every write passes a validator for its field; a refused value is logged with its reason. The orchestrator is code, not a model.",
