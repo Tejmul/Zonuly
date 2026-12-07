@@ -13,9 +13,14 @@ committers, profile search), ``team`` (the company's team / about pages), ``yc``
 ``people_search`` row; after each company its evidence is synced and its confidence and coverage recomputed, so the
 next source sees whether it is already covered.
 
-Scheduled (``config.yaml schedule``): people.ats hourly at :48, people.github every 2 h at :42, people.team_pages every
-3 h at :27 (the brief's :40 / :25 start with social.hn and funding.rss; ``schedule check`` wants them staggered).
-By hand: ``python scripts/run.py people run <source>``, ``people company <id>``, ``people queue <source>``.
+Later sources (2026-12-07): ``site`` (personal sites of people already tied there), ``hf`` (Hugging Face org
+members), ``bsky`` (Bluesky bios, logged out), ``openalex`` (authors), ``formd`` (Form D executive officers; skipped
+until the SEC User-Agent is set), ``hn`` (names in the company's HN hiring post).
+
+Scheduled (``config.yaml schedule``): people.ats hourly at :48, people.github every 2 h at :42, people.team_pages
+(team + site) every 3 h at :27, people.socialbios (yc, hf, bsky, openalex, formd, hn) daily at 03:34. The brief's
+:40 / :25 / 03:30 start with social.hn, funding.rss and poll.cold; ``schedule check`` wants them staggered.
+By hand: ``python scripts/run.py people run <source>``, ``people company <id>``, ``people engine-queue <source>``.
 """
 
 from __future__ import annotations
@@ -35,11 +40,17 @@ from jobhunter.db import AtsBoard, Company, Job, PeopleSearch, get_session, init
 log = logging.getLogger(__name__)
 
 _E = (CONFIG.get("people") or {}).get("engine") or {}
-SOURCES = ("ats", "github", "team", "yc")
-INTERVAL_DAYS = {"ats": 1, "github": 14, "team": 30, "yc": 30} | {
-    k: float(v) for k, v in (_E.get("intervals_days") or {}).items()}
-BUDGET_S = {"ats": 300, "github": 3600, "team": 4500, "yc": 900} | {
-    k: int(v) for k, v in (_E.get("budget_seconds") or {}).items()}
+#: rank order (P10.4 table): postings, GitHub, team pages, personal sites, YC, Hugging Face, Bluesky, OpenAlex,
+#: Form D, HN
+SOURCES = ("ats", "github", "team", "site", "yc", "hf", "bsky", "openalex", "formd", "hn")
+INTERVAL_DAYS = {"ats": 1, "github": 14, "team": 30, "site": 30, "yc": 30, "hf": 30, "bsky": 30, "openalex": 60,
+                 "formd": 90, "hn": 7} | {k: float(v) for k, v in (_E.get("intervals_days") or {}).items()}
+BUDGET_S = {"ats": 300, "github": 3600, "team": 4500, "site": 900, "yc": 600, "hf": 900, "bsky": 900,
+            "openalex": 600, "formd": 300, "hn": 300} | {k: int(v) for k, v in (_E.get("budget_seconds") or {}).items()}
+#: the scheduled jobs and the sources each runs, in order, inside the job's budget
+JOBS = {"people.team_pages": ("team", "site"), "people.socialbios": ("yc", "hf", "bsky", "openalex", "formd", "hn")}
+#: sources that need a company we can tell apart from a word (a website or a domain)
+NEEDS_SITE = {"team", "hf", "bsky", "openalex", "formd"}
 
 
 def _searched_since(s, source: str) -> set[int]:
@@ -71,13 +82,22 @@ def queue(source: str, limit: int = 200) -> list[int]:
                      col(Company.id).in_(select(AtsBoard.company_id).where(AtsBoard.status == "live")))
               .order_by(col(Company.company_score).desc().nulls_last()))
         second = s.exec(q2).all()
+        only: set[int] | None = None
+        if source == "site":           # people with a personal site on record
+            from jobhunter.db import Contact, ContactIdentity
+            only = set(s.exec(select(Contact.company_id).join(ContactIdentity, ContactIdentity.contact_id == Contact.id)
+                              .where(ContactIdentity.key_type == "site_url")).all())
+        elif source == "hn":           # an open HN hiring post
+            only = set(s.exec(select(Job.company_id).where(Job.source == "hn", col(Job.closed_at).is_(None))).all())
     out: list[int] = []
     seen: set[int] = set()
     for cid, gh, site, dom in [(r[0], r[3], r[4], r[5]) for r in first] + [(r[0], r[2], r[3], r[4]) for r in second]:
         if cid in seen or cid in done:
             continue
         seen.add(cid)
-        if source == "team" and not (site or dom):
+        if source in NEEDS_SITE and not (site or dom):
+            continue
+        if only is not None and cid not in only:
             continue
         out.append(cid)
         if len(out) >= limit:
@@ -105,19 +125,25 @@ def _log(cid: int, source: str, res: dict, seconds: float) -> float | None:
 
 # ------------------------------------------------------------------ the sources
 
-def _ats(cid: int) -> dict:
-    from jobhunter.contacts import ats_people
-    return ats_people.find(cid)
+def _source_fn(source: str):
+    """The sync finder for a source, with the run's own throttle (one Gap per pass, so the pace holds across
+    companies)."""
+    import importlib
 
+    from jobhunter.contacts.people_store import Gap
 
-def _team(cid: int) -> dict:
-    from jobhunter.contacts import team_people
-    return team_people.find_team(cid)
-
-
-def _yc(cid: int) -> dict:
-    from jobhunter.contacts import team_people
-    return team_people.find_yc(cid)
+    mod, gap = {"ats": ("ats_people", None), "team": ("team_people", None), "yc": ("team_people", None),
+                "site": ("personal_sites", 5.0), "hf": ("hf_members", 0.5), "bsky": ("bsky_people", 1.0),
+                "openalex": ("openalex_people", 0.2), "formd": ("formd_people", None), "hn": ("hn_people", None)}[source]
+    m = importlib.import_module(f"jobhunter.contacts.{mod}")
+    if source == "team":
+        return m.find_team
+    if source == "yc":
+        return m.find_yc
+    if gap is None:
+        return m.find
+    g = Gap(gap)
+    return lambda cid: m.find(cid, gap=g)
 
 
 async def _github_one(http, pace, cid: int) -> dict:
@@ -187,7 +213,11 @@ def run(source: str, *, budget_s: int | None = None, limit: int = 500) -> dict:
                     tally(res, _log(cid, "github", res, time.monotonic() - t))
         asyncio.run(go())
     else:
-        fn = {"ats": _ats, "team": _team, "yc": _yc}[source]
+        if source == "formd":
+            from jobhunter.scrapers import sec_formd
+            if not sec_formd.user_agent():
+                return tot | {"skipped": "sources.sec_formd.user_agent needs a contact address (SEC fair access)"}
+        fn = _source_fn(source)
         for cid in ids:
             if time.monotonic() - t0 > budget:
                 break
@@ -223,7 +253,7 @@ def run_company(cid: int, sources: tuple[str, ...] = SOURCES) -> dict:
                     return await _github_one(http, github_people.Pacer(), cid)
             res = asyncio.run(one())
         else:
-            res = {"ats": _ats, "team": _team, "yc": _yc}[src](cid)
+            res = _source_fn(src)(cid)
         cov = _log(cid, src, res, time.monotonic() - t)
         out["runs"].append({"source": src, "coverage": cov, **{k: v for k, v in res.items() if k != "company"}})
     return out
@@ -246,17 +276,35 @@ def run_yc() -> dict:
     return run("yc")
 
 
-def run_team_pages() -> dict:
-    """people.team_pages: the team / about pages first, then YC pages in what is left of the budget."""
+def run_job(job: str) -> dict:
+    """One scheduled job: its sources in order, sharing the job's budget (the sum of theirs)."""
     import time as _t
 
+    srcs = JOBS[job]
+    total = int(sum(BUDGET_S[x] for x in srcs) * 0.95)   # a margin under the launchd budget
     t0 = _t.monotonic()
-    team = run("team")
-    left = max(0, BUDGET_S["team"] - int(_t.monotonic() - t0))
-    yc = run("yc", budget_s=min(left, BUDGET_S["yc"])) if left > 60 else {"skipped": "no budget left"}
-    out = {k: team.get(k, 0) + (yc.get(k, 0) if isinstance(yc.get(k, 0), int) else 0)
-           for k in ("companies", "found", "added", "refreshed", "addresses", "calls", "covered", "errors")}
-    return out | {"team": team, "yc": yc}
+    parts: dict[str, dict] = {}
+    for src in srcs:
+        left = total - int(_t.monotonic() - t0)
+        if left < 30:
+            parts[src] = {"skipped": "no budget left"}
+            continue
+        # what is left, less what the later sources are owed: time an earlier source did not use flows on
+        later = sum(BUDGET_S[x] for x in srcs[srcs.index(src) + 1:])
+        parts[src] = run(src, budget_s=max(30, left - later))
+    keys = ("companies", "found", "added", "refreshed", "addresses", "calls", "covered", "errors")
+    return {k: sum(int(p.get(k) or 0) for p in parts.values()) for k in keys} | parts
 
 
-__all__ = ["SOURCES", "queue", "run", "run_ats", "run_company", "run_github", "run_team", "run_team_pages", "run_yc"]
+def run_team_pages() -> dict:
+    """people.team_pages: company team / about pages, then the personal sites of people already tied there."""
+    return run_job("people.team_pages")
+
+
+def run_socialbios() -> dict:
+    """people.socialbios (daily): YC pages, Hugging Face orgs, Bluesky bios, OpenAlex authors, Form D, HN posts."""
+    return run_job("people.socialbios")
+
+
+__all__ = ["JOBS", "SOURCES", "queue", "run", "run_ats", "run_company", "run_github", "run_job", "run_socialbios",
+           "run_team", "run_team_pages", "run_yc"]

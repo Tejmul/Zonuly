@@ -77,7 +77,8 @@ def find(company_id: int) -> dict:
             return {"error": f"no company {company_id}"}
         name = c.name
         jobs = s.exec(select(Job.url, Job.source, Job.description).where(
-            Job.company_id == company_id, col(Job.closed_at).is_(None), col(Job.description).is_not(None))).all()
+            Job.company_id == company_id, col(Job.closed_at).is_(None), col(Job.description).is_not(None),
+            Job.source != "hn")).all()       # an HN post is hn_people's (evidence hn, not ats)
     people: list[Found] = []
     for url, source, desc in jobs:
         for hit in people_in(desc):

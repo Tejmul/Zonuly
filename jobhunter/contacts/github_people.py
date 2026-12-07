@@ -91,7 +91,7 @@ def names_the_company(name: str | None, company_name: str, domain: str | None) -
     return not left
 
 
-def _exactly(claim: str, company_name: str, domain: str | None, org: str | None) -> bool:
+def names_exactly(claim: str, company_name: str, domain: str | None, org: str | None) -> bool:
     """The claim names THIS company, not one that shares a word with it: a part of it ("@CartoDB", "Intern at
     Portnox", "Tabby.ai") is the company's name, its domain or its org — "Griffin Consulting, Inc." is not Griffin."""
     low = claim.lower()
@@ -158,7 +158,7 @@ def person(profile: dict, *, company_name: str, domain: str | None, org: str | N
         return None
     url = f"https://github.com/{login}"
     claim = employer_of(profile, company_name, domain)
-    if claim and not member and not _exactly(claim, company_name, domain, org):
+    if claim and not member and not names_exactly(claim, company_name, domain, org):
         claim = None                      # a search hit must name this company, not a namesake
     sig: list[Signal] = []
     if member and org:
@@ -240,5 +240,5 @@ def budget_ok() -> bool:
     return left is None or left >= MIN_REMAINING
 
 
-__all__ = ["Pacer", "budget_ok", "employer_of", "harvest", "in_city", "names_the_company", "person",
+__all__ = ["Pacer", "budget_ok", "employer_of", "harvest", "in_city", "names_exactly", "names_the_company", "person",
            "recent_committers", "searchable"]
