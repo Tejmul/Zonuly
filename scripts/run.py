@@ -2814,6 +2814,41 @@ def people_recompute() -> None:
     _echo(evidence.recompute_all())
 
 
+@people_app.command("run")
+def people_run(source: str = typer.Argument(..., help="ats | github | team | yc"),
+               budget: int = typer.Option(None, "--budget", help="seconds (default: people.engine.budget_seconds)"),
+               limit: int = typer.Option(500, help="companies at most")) -> None:
+    """P10.4: one pass of one people source down the engine's queue (eligible roles first, coverage stop)."""
+    _setup_logging()
+    from jobhunter.contacts import engine
+
+    _echo(engine.run(source, budget_s=budget, limit=limit))
+
+
+@people_app.command("company")
+def people_company(company_id: int = typer.Argument(..., help="The company"),
+                   sources: str = typer.Option("ats,github,team,yc", help="comma-separated, in order")) -> None:
+    """P10.4: every people source on one company, in rank order, stopping at coverage ≥ people.coverage_stop."""
+    _setup_logging()
+    from jobhunter.contacts import engine
+
+    _echo(engine.run_company(company_id, tuple(x.strip() for x in sources.split(",") if x.strip())))
+
+
+@people_app.command("engine-queue")
+def people_engine_queue(source: str = typer.Argument("github", help="ats | github | team | yc"),
+                        limit: int = typer.Option(20)) -> None:
+    """P10.4: the next companies the engine will search with this source."""
+    from jobhunter.contacts import engine
+    from jobhunter.db import Company, get_session
+
+    ids = engine.queue(source, limit=limit)
+    with get_session() as s:
+        for cid in ids:
+            c = s.get(Company, cid)
+            typer.echo(f"{cid:>6}  {c.name[:40]:<40}  score {c.company_score or 0:>5.1f}  coverage {c.people_coverage or 0:.2f}")
+
+
 @people_app.command("evidence")
 def people_evidence() -> None:
     """P10.5 / P10.12: evidence by type, contacts ready (≥ people.ready_at), companies covered."""
