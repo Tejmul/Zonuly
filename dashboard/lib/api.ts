@@ -519,6 +519,13 @@ export type FillingRow = {
   ready_referrers: number; ready_with_email: number; hiring_status: string | null;
 };
 export type FillingPayload = { companies: FillingRow[]; total: number; missing_counts: Record<string, number> };
+/** /api/companies/held — every company row the app does not track, with why (2026-12-07) */
+export type HeldRow = {
+  id: number; name: string; website: string | null; description: string | null; city: string | null;
+  region: string | null; kind: string; reason: string; merged_into: number | null;
+};
+export type HeldPayload = { companies: HeldRow[]; total: number; kind_counts: Record<string, number>;
+  kind_labels: Record<string, string> };
 export type AuditPayload = {
   last: AuditReport | null;
   history: { at: string; status: string; alerts: string[]; fill: AuditFill; last_hour: AuditReport["last_hour"]; rejects: { total: number } }[];

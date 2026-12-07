@@ -1027,4 +1027,46 @@ def build(*, include_rejects: bool = False, include_incomplete: bool = False) ->
     }
 
 
-__all__ = ["build", "company_detail", "company_list", "STAGES"]
+# ------------------------------------------------------------------ held back (2026-12-07)
+
+#: why a company is not tracked, in the order a row is judged
+HELD_KINDS = {"merged": "Merged duplicate", "quarantined": "Quarantined", "below_pay_bar": "Below the pay bar",
+              "reject": "Rejected", "overrated": "Overrated"}
+
+
+def held_reason(c) -> tuple[str, str]:
+    """(kind, one line) for a company metrics.is_tracked leaves out."""
+    if c.status == "merged":
+        return "merged", c.status_reason or (f"merged into company {c.merged_into}" if c.merged_into else "merged")
+    if c.status == "quarantined":
+        return "quarantined", c.status_reason or "quarantined"
+    if c.status:
+        return ("below_pay_bar" if c.status == "below_pay_bar" else c.status), c.status_reason or c.status
+    if c.overrated:
+        return "overrated", c.overrated_reason or "overrated"
+    return "reject", c.tier_reason or "rejected by the guardrails"
+
+
+def held_back(*, limit: int = 10000) -> dict:
+    """2026-12-07 (Tejmul: landing said 19,933, the Companies page 10,794): every company row the app does not
+    track — merged duplicates, quarantined (mostly bare rows: no site, roles or people), below the pay bar,
+    rejected, overrated — each with its reason. Nothing is hidden; it is listed apart."""
+    from jobhunter import metrics
+    from jobhunter.db import Company, get_session
+
+    with get_session() as s:
+        rows = [c for c in s.exec(select(Company)).all() if not metrics.is_tracked(c)]
+        total = metrics.companies_held_back(s)
+    out, counts = [], Counter()
+    for c in rows:
+        kind, why = held_reason(c)
+        counts[kind] += 1
+        out.append({"id": c.id, "name": c.name, "website": c.website, "description": c.description,
+                    "city": c.city, "region": c.hq_region, "kind": kind, "reason": (why or "")[:200],
+                    "merged_into": c.merged_into})
+    order = list(HELD_KINDS)
+    out.sort(key=lambda r: (order.index(r["kind"]) if r["kind"] in order else 99, r["name"].lower()))
+    return {"total": total, "kind_counts": dict(counts), "kind_labels": HELD_KINDS, "companies": out[:limit]}
+
+
+__all__ = ["build", "company_detail", "company_list", "held_back", "held_reason", "STAGES"]

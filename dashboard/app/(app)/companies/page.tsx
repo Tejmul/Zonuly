@@ -17,7 +17,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useRef, useState } from "react";
 import { useGSAP } from "@gsap/react";
 import { ArrowRight, ChevronRight, Search, Star } from "lucide-react";
-import { useApi, type FillingPayload, type FillingRow } from "@/lib/api";
+import { useApi, type FillingPayload, type FillingRow, type HeldPayload, type HeldRow } from "@/lib/api";
 import { inCity, type City } from "@/lib/funding";
 import { rise } from "@/components/anim";
 import { CityFilter, FundingCell, HiringCell, PayCell, cityCounts } from "@/components/funding";
@@ -118,9 +118,13 @@ function Companies() {
   const [city, setCity] = useState<City | "all">("all");
   // 2026-11-12: the page opens on every company we track — complete ones first, then the ones
   // still being filled with what each lacks — so a visitor sees the whole registry, not 1k of it.
-  type Tab = "all" | "complete" | "filling";
-  const [tab, setTab] = useState<Tab>(wanted === "filling" ? "filling" : wanted === "complete" ? "complete" : "all");
-  const filling = useApi<FillingPayload>(tab === "complete" ? null : "/api/companies/filling?limit=10000");
+  // 2026-12-07: "Held back" lists every row we do not track (merged, quarantined, below the pay bar,
+  // rejected, overrated) with why — tracked + held back = every company scraped, the landing's total.
+  type Tab = "all" | "complete" | "filling" | "held";
+  const [tab, setTab] = useState<Tab>(
+    wanted === "filling" ? "filling" : wanted === "complete" ? "complete" : wanted === "held" ? "held" : "all");
+  const filling = useApi<FillingPayload>(tab === "complete" || tab === "held" ? null : "/api/companies/filling?limit=10000");
+  const held = useApi<HeldPayload>(tab === "held" ? "/api/companies/held?limit=25000" : null);
 
   const counts = useMemo(() => {
     const cs = data?.companies ?? [];
@@ -174,7 +178,11 @@ function Companies() {
             <span className="tnum">{complete.toLocaleString()}</span> complete,{" "}
             <span className="tnum">{beingFilled.toLocaleString()}</span> still being filled.
             {data.stats?.scraped_all ? (
-              <> {data.stats.scraped_all.toLocaleString()} scraped in all; the rest are duplicates, junk names or below the ₹20 LPA pay bar.</>
+              <> {data.stats.scraped_all.toLocaleString()} scraped in all;{" "}
+                <button onClick={() => setTab("held")} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-ink">
+                  {(data.stats.scraped_all - tracked).toLocaleString()} held back
+                </button>{" "}
+                — merged duplicates, empty rows, rejects and below the pay bar, each with its reason.</>
             ) : null}
           </p>
         </div>
@@ -198,6 +206,7 @@ function Companies() {
           ["all", "All companies", tracked],
           ["complete", "Complete", complete],
           ["filling", "Being filled", beingFilled],
+          ["held", "Held back", data.stats?.scraped_all ? data.stats.scraped_all - tracked : held.data?.total],
         ] as const).map(([key, label, n]) => (
           <button
             key={key}
@@ -217,11 +226,15 @@ function Companies() {
             ? "Complete companies first, then the ones still being filled."
             : tab === "complete"
               ? "Website, a description that passes, hiring proof and a ready referrer with an address."
-              : "Each row says what is still missing. The tick fills referrers first."}
+              : tab === "held"
+                ? "Not tracked: each row says why. Tracked + held back = every company scraped."
+                : "Each row says what is still missing. The tick fills referrers first."}
         </span>
       </div>
 
-      {tab === "filling" ? (
+      {tab === "held" ? (
+        <HeldBack payload={held.data} error={held.error} onRetry={held.reload} q={q} setQ={setQ} />
+      ) : tab === "filling" ? (
         <BeingFilled payload={filling.data} error={filling.error} onRetry={filling.reload} q={q} setQ={setQ} />
       ) : (<>
       {tab === "all" && <h2 className="marginal">Complete · {complete.toLocaleString()}</h2>}
@@ -505,6 +518,87 @@ function FillingItem({ c, i }: { c: FillingRow; i: number }) {
             <span key={m} className="chip" title={c.recheck_failed?.[m] ?? undefined}>{MISSING_LABEL[m] ?? m}</span>
           ))}
         </span>
+      </Link>
+    </li>
+  );
+}
+
+/* ------------------------------------------------------------------ held back */
+
+function HeldBack({ payload, error, onRetry, q, setQ }: {
+  payload: HeldPayload | null; error: string | null; onRetry: () => void;
+  q: string; setQ: (v: string) => void;
+}) {
+  const [kind, setKind] = useState<string>("all");
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return (payload?.companies ?? []).filter((c) =>
+      (kind === "all" || c.kind === kind)
+      && (!needle || `${c.name} ${c.description ?? ""} ${c.reason}`.toLowerCase().includes(needle)));
+  }, [payload, q, kind]);
+
+  if (error && !payload) return <div className="plate"><ErrorNote message={error} onRetry={onRetry} /></div>;
+  if (!payload) return <div className="plate"><Loading label="Reading the companies we do not track" rows={8} /></div>;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-0 flex-1 sm:max-w-xs">
+          <Search size={13} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Find a company or a reason"
+            className="h-8 w-full rounded-md border border-line bg-surface pr-2 pl-7 text-[12px] placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+          />
+        </label>
+        {[["all", "All", payload.total] as const, ...Object.entries(payload.kind_counts)
+          .map(([k, n]) => [k, payload.kind_labels[k] ?? k, n] as const)].map(([k, label, n]) => (
+          <button
+            key={k}
+            onClick={() => setKind(k)}
+            className={`chip tnum cursor-pointer ${kind === k ? "border-ink text-ink" : ""}`}
+            aria-pressed={kind === k}
+          >
+            {label} · {n.toLocaleString()}
+          </button>
+        ))}
+        <span className="marginal ml-auto">{rows.length.toLocaleString()} shown</span>
+      </div>
+
+      <div className="plate overflow-x-auto">
+        {rows.length === 0 ? (
+          <p className="px-4 py-8 text-[13px] text-ink-3">No company matches that search.</p>
+        ) : (
+          <ul className="min-w-[720px] divide-y divide-line">
+            {rows.map((c, i) => <HeldItem key={c.id} c={c} i={i} label={payload.kind_labels[c.kind] ?? c.kind} />)}
+          </ul>
+        )}
+      </div>
+      <p className="max-w-[80ch] text-[11.5px] leading-relaxed text-ink-3">
+        Quarantined rows are mostly bare: a name with no website, roles or people, and nothing found after three
+        searches. A merged row points at the company it was folded into. A company that proves pay or gets a
+        website comes back to the tracked list on its next check.
+      </p>
+    </div>
+  );
+}
+
+function HeldItem({ c, i, label }: { c: HeldRow; i: number; label: string }) {
+  return (
+    <li className="[contain-intrinsic-size:auto_48px] [content-visibility:auto]">
+      <Link
+        href={`/companies/${c.merged_into ?? c.id}`}
+        className="grid grid-cols-[2.5rem_minmax(12rem,1.4fr)_6rem_8rem_minmax(14rem,2fr)] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2"
+      >
+        <span className="tnum text-right text-[11px] text-ink-3">{i + 1}</span>
+        <span className="min-w-0">
+          <span className="block truncate text-[13px] font-medium">{c.name}</span>
+          <span className="block truncate text-[11.5px] text-ink-3">{c.description ?? c.website ?? "—"}</span>
+        </span>
+        <span className="truncate text-[12px] text-ink-2">{c.city ?? REGION[c.region ?? ""] ?? c.region ?? "—"}</span>
+        <span><span className="chip">{label}</span></span>
+        <span className="truncate text-[12px] text-ink-2" title={c.reason}>{c.reason}</span>
       </Link>
     </li>
   );
