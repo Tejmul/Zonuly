@@ -65,6 +65,19 @@ class Policy:
         return self.label in ELIGIBLE
 
 
+#: a "worldwide / anywhere" in the text counts only when it is about the work or the hiring: "work from anywhere",
+#: "we hire globally" — not "discounts you can access anywhere" (2026-12-08, Oodle Finance, a UK role)
+_ABOUT_WORK = re.compile(r"\b(work(?:ing|s)?|remote(?:ly)?|hir(?:e|es|ing)|team|based|located|locations?|"
+                         r"candidates?|applicants?|live|reside|from)\b", re.I)
+
+
+def _world_in(text: str) -> re.Match | None:
+    for m in _WORLD.finditer(text):
+        if _ABOUT_WORK.search(text[max(0, m.start() - 60):m.end() + 60]):
+            return m
+    return None
+
+
 def _quote(text: str, m: re.Match, width: int = 90) -> str:
     a, b = max(0, m.start() - width // 2), min(len(text), m.end() + width // 2)
     return re.sub(r"\s+", " ", text[a:b]).strip()
@@ -121,7 +134,7 @@ def classify(location: str | None, description: str | None = None, *, jsonld: di
         # "London or remote within the UK", "Remote (US)": the posting's own place names where the remote is —
         # a "global" elsewhere in the text (a global company, global customers) does not open it (2026-12-08)
         return Policy(REGION_LOCKED, WEIGHT[REGION_LOCKED], f"remote only within: {loc.strip()[:120]}")
-    world = _WORLD.search(desc)
+    world = _world_in(desc)
     if world and re.search(r"\bremote\b", loc + " " + desc[:3000], re.I):
         strict = _STRICT_HOURS.search(desc)
         return Policy(WORLDWIDE, 0.7 if strict else WEIGHT[WORLDWIDE], _quote(desc, world))
