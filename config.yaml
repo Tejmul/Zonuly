@@ -1173,6 +1173,10 @@ today10:
   worldwide_boost: 15     # 2026-12-08: points for a role that hires worldwide, so global remote leads remote-India
   remote_only: true       # 2026-12-08 ("i asked for remote jobs"): worldwide remote or remote from India; an
                           #   office job in Bengaluru is not on the list. false = the India lane's office roles too
+  visa_route: true        # 2026-12-09 ("suppose in germany s no visa problem … easy to migrate so show them"): a
+                          #   region-locked role (remote in one country, or an office abroad) is on the list when it
+                          #   has a visa route — see visa_route: below. false = remote roles only, as on 12-08
+  visa_slots: 3           # such roles rank low (region weight 0.05); up to this many take the last places of a list
   refresh_rest_days: 3    # a role refreshed away is not offered again for this long (marked ones never are)
   publish:                # jobhunter/apply_publish.py: data/public/apply.json → the release asset, after a
     enabled: true         #   Refresh and after the 07:30 list; the public instance reads it when newer than
@@ -1181,6 +1185,14 @@ today10:
     asset: apply.json
     cache_seconds: 60     # how long the public instance keeps the copy it read
     workflow: snapshot.yml   # the deploy snapshot.publish starts after uploading demo.db.gz to the same release
+# 2026-12-09 (jobhunter/visa_route.py): which roles abroad he could move for. A role has a route when its posting offers
+# visa sponsorship (any country), or when it is in one of open_countries — where an employer hires a non-EU engineer
+# without a lottery or a sponsor licence (Germany: EU Blue Card / skilled-worker visa). The UK and the Netherlands need
+# a licensed sponsor and the US the H-1B lottery, so there only the posting's own offer counts. A posting that asks for
+# existing work authorisation, says it does not sponsor, or asks for a language other than English has no route.
+visa_route:
+  enabled: true
+  open_countries: [germany]
 # P10.3 (2026-12-07, system docs/P10-PEOPLE-BRIEF-2026-12.md): the role gate takes fresher AND early-career roles
 # (jobhunter/fresher.level → Job.eligibility_level). A plain title ("Backend Engineer") counts only when its
 # posting was read and asks under 3 years; set false to also take plain titles whose text was never read.

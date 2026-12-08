@@ -689,7 +689,7 @@ export type SourcesHealth = {
 export type FunnelStep = { key: string; label: string; count: number; provisional: string | null; drop_pct: number | null };
 export type FunnelPayload = { steps: FunnelStep[] };
 
-export type Eligibility = "india_explicit" | "worldwide" | "timezone_band" | "unknown" | "region_locked";
+export type Eligibility = "india_explicit" | "worldwide" | "timezone_band" | "unknown" | "region_locked" | "visa_route";
 export type ApplyStatus =
   | "suggested" | "applied" | "skipped" | "not_eligible" | "referral_requested"
   | "replied" | "interview" | "offer" | "rejected" | "closed";
