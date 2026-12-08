@@ -95,21 +95,23 @@ def _run(args: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
     return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def push(path: Path) -> dict:
-    """Upload `path` as the release asset, replacing the last one; the release is made the first time."""
+def push(path: Path, asset_url: str | None = None) -> dict:
+    """Upload `path` as an asset of the release (named as the file), replacing the last one; the release is made
+    the first time. Also used for the daily snapshot (jobhunter/snapshot_publish.py)."""
     gh = _gh()
     if gh is None:
         return {"pushed": False, "error": "the gh CLI is not installed"}
     if _run([gh, "release", "view", TAG, "-R", REPO]).returncode != 0:
         made = _run([gh, "release", "create", TAG, "-R", REPO, "--prerelease", "--title", "Public data",
-                     "--notes", "The Apply list (apply.json), replaced on every Refresh. Written by "
-                                "jobhunter/apply_publish.py; read by the public instance."])
+                     "--notes", "What the public instance reads: apply.json (the Apply list, replaced on every "
+                                "Refresh) and demo.db.gz (the daily snapshot). Written by jobhunter/apply_publish.py "
+                                "and jobhunter/snapshot_publish.py."])
         if made.returncode != 0:
             return {"pushed": False, "error": f"release create: {(made.stderr or made.stdout).strip()[:300]}"}
-    up = _run([gh, "release", "upload", TAG, str(path), "-R", REPO, "--clobber"], timeout=120)
+    up = _run([gh, "release", "upload", TAG, str(path), "-R", REPO, "--clobber"], timeout=900)
     if up.returncode != 0:
         return {"pushed": False, "error": f"upload: {(up.stderr or up.stdout).strip()[:300]}"}
-    return {"pushed": True, "url": url()}
+    return {"pushed": True, "url": asset_url or url()}
 
 
 def publish(now: datetime | None = None) -> dict:
