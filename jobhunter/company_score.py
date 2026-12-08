@@ -32,6 +32,7 @@ from sqlmodel import col, select
 from jobhunter import CONFIG, fresher
 from jobhunter import pay as paymod
 from jobhunter import remote_policy as rp
+from jobhunter import visa_route
 
 log = logging.getLogger(__name__)
 
@@ -143,19 +144,24 @@ def conversion(company, roles: list, now: datetime) -> tuple[float, float, dict]
     return min(1.0, c), min(1.0, seen / 5), why
 
 
+def _takes(pol) -> bool:
+    """A role he can take: India-eligible, or abroad with a visa route — its stated pay counts in full."""
+    return pol.eligible or pol.label == visa_route.LABEL
+
+
 def score_company(company, roles: list, now: datetime | None = None) -> Parts:
     """The parts for one company from its OPEN roles (closed ones are left out by the caller)."""
     now = now or datetime.utcnow()
     parts = Parts()
     fresher_roles = [j for j in roles if fresher.eligible(j) and not getattr(j, "title_issue", None)]
-    policies = [(j, rp.classify(j.location, getattr(j, "description", None))) for j in (fresher_roles or roles)]
+    policies = [(j, visa_route.policy(j)) for j in (fresher_roles or roles)]   # a visa route lifts region_locked
     # P: pay
     best = None
     for j, pol in policies:
         p = paymod.job_pay(j, company)
         if not p.known:
             continue
-        if p.source == "posted" and pol.eligible:
+        if p.source == "posted" and _takes(pol):
             cand = (1.0, p.mid_usd, paymod.upside(p, True), j)
         elif p.source == "posted":
             cand = (0.7, p.mid_usd * OTHER_MID_FACTOR, False, j)
@@ -198,14 +204,15 @@ def score_company(company, roles: list, now: datetime | None = None) -> Parts:
 
 
 def apply_score(job, company, company_parts: Parts) -> float:
-    """One role's score: its own pay and policy, its company's conversion and freshness."""
-    pol = rp.classify(job.location, getattr(job, "description", None))
+    """One role's score: its own pay and policy, its company's conversion and freshness. A region-locked role with
+    a visa route (2026-12-09) weighs visa_route.WEIGHT and is not gated."""
+    pol = visa_route.policy(job)
     p = paymod.job_pay(job, company)
     parts = Parts(C=company_parts.C, kC=company_parts.kC, F=company_parts.F)
     if p.known:
-        parts.kP = 1.0 if (p.source == "posted" and pol.eligible) else 0.7 if p.source == "posted" else 0.3
-        parts.P = _p_from_usd(p.mid_usd if pol.eligible else (p.mid_usd or 0) * OTHER_MID_FACTOR,
-                              paymod.upside(p, pol.eligible))
+        ok = _takes(pol)
+        parts.kP = 1.0 if (p.source == "posted" and ok) else 0.7 if p.source == "posted" else 0.3
+        parts.P = _p_from_usd(p.mid_usd if ok else (p.mid_usd or 0) * OTHER_MID_FACTOR, paymod.upside(p, ok))
     parts.R, parts.kR = pol.weight, (1.0 if pol.label != rp.UNKNOWN else 0.4)
     if company_parts.G == 0 and str(company_parts.why.get("gate", "")).startswith("not an employer"):
         parts.G = 0.0

@@ -171,7 +171,7 @@ def visa_route_of(job: Job, pol: rp.Policy | None = None) -> vr.Route | None:
     if not VISA_ROUTE:
         return None
     pol = pol or rp.classify(job.location, job.description)
-    return vr.route(job.location, job.description, job.title) if pol.label == rp.REGION_LOCKED else None
+    return vr.route(job.location, job.description, job.title, job.company_name) if pol.label == rp.REGION_LOCKED else None
 
 
 def _skip(out: dict, why: str) -> None:

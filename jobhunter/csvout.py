@@ -381,10 +381,11 @@ def company_excluded(c: Company) -> str | None:
 
 
 def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | None = None,
-            unknown_pay_min: float | None = None, visa_route: bool = False) -> str | None:
+            unknown_pay_min: float | None = None, visa_route: bool | None = None) -> str | None:
     """Why this role may NOT go in a CSV (None = it may). Today's 10 (P6) reuses it with its own age
-    window, `unknown_pay_min=0` (no stated pay is fine there) and `visa_route=True`: a region-locked role with a
-    visa route (jobhunter/visa_route.py, 2026-12-09) is not refused for its region."""
+    window and `unknown_pay_min=0` (no stated pay is fine there). A region-locked role with a visa route
+    (jobhunter/visa_route.py, 2026-12-09) is not refused for its region — on Apply and, since "not just in apply
+    add the companies too", in the CSV as well; visa_route=False turns that off for one call."""
     max_age = MAX_AGE_DAYS if max_age_days is None else max_age_days
     min_score = UNKNOWN_PAY_MIN_SCORE if unknown_pay_min is None else unknown_pay_min
     if job.closed_at is not None:
@@ -401,7 +402,10 @@ def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | No
     pol = rp.classify(job.location, job.description)
     if not pol.eligible and not (ALLOW_UNKNOWN_ELIGIBILITY and pol.label == rp.UNKNOWN):
         from jobhunter import visa_route as vr
-        if not (visa_route and pol.label == rp.REGION_LOCKED and vr.route(job.location, job.description, job.title)):
+        if visa_route is None:
+            visa_route = vr.ENABLED
+        if not (visa_route and pol.label == rp.REGION_LOCKED and vr.route(job.location, job.description, job.title,
+                                                                              company.name)):
             return f"cannot hire from India ({pol.label})"
     monthly = job.stipend_inr_month or norm.monthly_inr_pay(job.salary_raw, job.description)
     if monthly and monthly < STIPEND_MIN:

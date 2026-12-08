@@ -88,6 +88,7 @@ from jobhunter import CONFIG, admission
 from jobhunter import fresher as _fresher_rules
 from jobhunter import normalize as norm
 from jobhunter.db import Company, Contact, Job, get_session, init_db, utcnow
+from jobhunter.visa_route import _LANGUAGE, _NO_SPONSOR, _VISA  # noqa: F401 — used below
 
 log = logging.getLogger(__name__)
 
@@ -242,16 +243,8 @@ _RESTRICT_DESC = re.compile(
     r"\b(?:us|u\.s\.|usa|uk|eu|canada)[- ](?:based|only)\b|"
     r"(?:open|available|remote) (?:only )?(?:to|in|within) (?:candidates in )?(?:the )?(?:us|u\.s\.|usa|united states|uk|canada|europe|eu)(?: only)?\b)",
     re.I)
-_VISA = re.compile(
-    r"(must (?:be|have) (?:a )?(?:us|u\.s\.|uk|eu|canadian|australian) (?:citizen|national|citizenship|permanent resident)|"
-    r"(?:us|u\.s\.) citizenship (?:is )?required|citizens? only|green card holders?|security clearance|clearance (?:is )?required|"
-    r"\bts/sci\b|(?:must|need to|required to) (?:be|currently be) (?:legally )?(?:authori[sz]ed|eligible) to work in (?:the )?"
-    r"(?:us|u\.s\.|usa|united states|uk|united kingdom|canada|eu|europe|germany|australia)|"
-    r"work authori[sz]ation (?:in|for) (?:the )?(?:us|u\.s\.|united states|uk|canada))", re.I)
-_NO_SPONSOR = re.compile(r"((?:not|unable to|cannot|can't|do not|don't|won't|will not) (?:be able to )?(?:offer|provide|support|sponsor)\w*"
-                         r"[^.]{0,20}(?:visa|sponsorship)|no (?:visa )?sponsorship)", re.I)
-_LANGUAGE = re.compile(r"(fluen(?:t|cy)|native|proficien(?:t|cy)|business[- ]level|c1|c2)[^.]{0,40}\b(german|french|japanese|spanish|"
-                       r"dutch|portuguese|mandarin|chinese|korean|italian|hebrew|arabic|polish|swedish|turkish)\b", re.I)
+# _VISA, _NO_SPONSOR, _LANGUAGE live in visa_route (2026-12-09: the visa route and db.remote_company_ids read them
+# from the lowest layer)
 _GIG = _fresher_rules.GIG     # one definition, in fresher.py (review issue 7)
 _ENG_TITLE = _fresher_rules.ENG_TITLE
 _APPLICANTS = re.compile(r"(\d[\d,]*)\+?\s+(?:applicants|people (?:have )?applied)", re.I)

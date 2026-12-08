@@ -1522,8 +1522,10 @@ _REMOTE_IDS: dict = {"at": 0.0, "ids": frozenset()}
 
 # ZONULY ▸ remote from india · cache ▸ storage · database models and write guards ▸ db.remote_company_ids(): Companies (active) with at least one posting that can be done remotely from India. Cached a
 def remote_company_ids(max_age_s: float = 900.0) -> frozenset:
-    """Companies (active) with at least one posting that can be done remotely from India. Cached a
-    quarter of an hour per process: the launchd ticks are short-lived, the API refreshes it."""
+    """Companies (active) with at least one posting that can be done remotely from India — or, since 2026-12-09
+    ("not just in apply add the companies too"), an open full-time role abroad with a visa route (visa_route.py:
+    the posting sponsors, Germany, or the company is on its country's sponsor list). Cached a quarter of an hour
+    per process: the launchd ticks are short-lived, the API refreshes it."""
     import time
 
     if _REMOTE_IDS["ids"] and time.time() - _REMOTE_IDS["at"] < max_age_s:
@@ -1538,9 +1540,53 @@ def remote_company_ids(max_age_s: float = 900.0) -> frozenset:
             "where c.status is null and (j.remote = 1 or j.remote_anywhere = 1 or lower(j.location) like '%remote%' "
             "or lower(j.location) like '%anywhere%' or lower(j.location) like '%worldwide%' "
             "or lower(j.location) like '%global%' or lower(j.location) like '%apac%')")).all()
-    _REMOTE_IDS["ids"] = frozenset(cid for cid, loc, desc in rows if remote_from_india(loc, desc))
+    ids = {cid for cid, loc, desc in rows if remote_from_india(loc, desc)}
+    ids |= _visa_route_company_ids()
+    _REMOTE_IDS["ids"] = frozenset(ids)
     _REMOTE_IDS["at"] = time.time()
     return _REMOTE_IDS["ids"]
+
+
+def _visa_route_company_ids() -> set[int]:
+    """Active companies with an open role abroad that has a visa route (visa_route.company_ids). ~8 s to work out,
+    so kept in data/cache/visa_route_ids.json for half an hour: each launchd tick is a new process."""
+    import json
+    import time
+
+    from sqlalchemy import text
+
+    from jobhunter import visa_route
+
+    if not visa_route.ENABLED:
+        return set()
+    cache = ROOT / "data" / "cache" / "visa_route_ids.json"
+    use_cache = "PYTEST_CURRENT_TEST" not in os.environ     # a test never reads or writes it
+    if use_cache:
+        try:
+            got = json.loads(cache.read_text())
+            if got.get("db") == str(engine.url) and time.time() - cache.stat().st_mtime < 1800:
+                return set(got["ids"])
+        except (OSError, ValueError, AttributeError, KeyError):
+            pass
+    with engine.connect() as conn:
+        heads = conn.execute(text(
+            "select j.id, j.location from job j join company c on c.id = j.company_id "
+            "where c.status is null and j.closed_at is null and j.location is not null")).all()
+        ids = [jid for jid, loc in heads if visa_route.country_of(loc)]
+        rows = []
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            rows += conn.execute(text(
+                "select company_id, location, title, company_name, description from job where id in ("
+                + ",".join(str(int(x)) for x in part) + ")")).all()
+    ids = visa_route.company_ids(rows)
+    if use_cache:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps({"db": str(engine.url), "ids": sorted(ids)}))
+        except OSError:
+            pass
+    return ids
 
 
 # ZONULY ▸ remote from india · cache ▸ storage · database models and write guards ▸ db.is_remote_company(): True when the company has at least one posting doable remotely from India (cached id set).
