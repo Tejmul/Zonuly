@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import OrderedDict
 
 from starlette.datastructures import Headers
@@ -45,6 +46,11 @@ _SKIP = ("/api/health", "/api/tasks", "/api/research",
 #: browser keeps it briefly; the CDN keeps it longer and serves stale while it refetches
 CACHE_CONTROL = b"public, max-age=60, s-maxage=600, stale-while-revalidate=604800"
 
+#: reads that change without a redeploy: the apply list is pushed to GitHub on every Refresh
+#: (jobhunter/apply_publish.py) and read from there. Kept this many seconds, here and at the CDN.
+LIVE_TTL = {"/api/apply": 60, "/api/today": 60}
+LIVE_CACHE_CONTROL = b"public, max-age=30, s-maxage=60"
+
 #: Behind the login gate the same answer must never reach the CDN: Vercel's edge keys on
 #: the URL, not the cookie, so a page cached for one signed-in visitor would be handed to
 #: anyone who asked for that URL without signing in. Browser-only, and briefly.
@@ -56,7 +62,12 @@ def cache_control_for(path: str) -> bytes:
     """Cache-Control header for a response: private behind the login gate, else public with CDN caching."""
     if access.AUTH_REQUIRED and not access.is_open_when_gated("GET", path):
         return PRIVATE_CACHE_CONTROL
-    return CACHE_CONTROL
+    return LIVE_CACHE_CONTROL if _ttl(path) else CACHE_CONTROL
+
+
+def _ttl(path: str) -> int | None:
+    """Seconds a live read is kept (exact path only: /api/apply/... are not reads), None for a snapshot read."""
+    return LIVE_TTL.get(path)
 
 #: what the dashboard opens first, fetched at start so the first visitor does not pay.
 #: In the order a visitor meets them: the landing page's counters, then /dashboard, then
@@ -91,6 +102,7 @@ class SnapshotCache:
         self.app = app
         self.max_bytes = max_bytes
         self.store: OrderedDict[str, tuple[int, list, bytes]] = OrderedDict()
+        self.born: dict[str, float] = {}    # when each key was stored (live reads expire)
         self.size = 0
         #: keys being computed right now. On a cold start the prewarm and the first
         #: visitor ask for the same heavy read at once; computing it twice on a small
@@ -120,6 +132,9 @@ class SnapshotCache:
         while (pending := self.inflight.get(key)) is not None:
             await pending.wait()
         hit = self.store.get(key)
+        ttl = _ttl(scope["path"])
+        if hit is not None and ttl and time.monotonic() - self.born.get(key, 0.0) > ttl:
+            hit = None                      # a live read past its lifetime: computed again
         if hit is not None:
             self.store.move_to_end(key)
             status, headers, body = hit
@@ -167,9 +182,11 @@ class SnapshotCache:
         if key in self.store:
             self.size -= len(self.store.pop(key)[2])
         self.store[key] = (200, headers, body)
+        self.born[key] = time.monotonic()
         self.size += len(body)
         while self.size > self.max_bytes and self.store:
-            _, (_, _, old) = self.store.popitem(last=False)
+            gone, (_, _, old) = self.store.popitem(last=False)
+            self.born.pop(gone, None)
             self.size -= len(old)
 
 

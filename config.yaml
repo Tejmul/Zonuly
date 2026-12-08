@@ -1168,6 +1168,15 @@ today10:
   recheck_pool: 40        # re-read the boards of the best N candidates before choosing
   link_check: true        # GET each apply URL; a 4xx/5xx drops the role
   people_per_tick: 2      # Applied companies given the free people search in each tick
+  # 2026-12-08 ("when ever some one press refresh change the jobs and also push the new data to github"):
+  # Refresh on the Apply page closes the untouched suggestions and picks a new set; the list then goes to GitHub.
+  refresh_rest_days: 3    # a role refreshed away is not offered again for this long (marked ones never are)
+  publish:                # jobhunter/apply_publish.py: data/public/apply.json → the release asset, after a
+    enabled: true         #   Refresh and after the 07:30 list; the public instance reads it when newer than
+    repo: Tejmul/Zonuly   #   its snapshot. A release asset, not a commit: the repo does not grow per click.
+    release: public-data
+    asset: apply.json
+    cache_seconds: 60     # how long the public instance keeps the copy it read
 # P10.3 (2026-12-07, system docs/P10-PEOPLE-BRIEF-2026-12.md): the role gate takes fresher AND early-career roles
 # (jobhunter/fresher.level → Job.eligibility_level). A plain title ("Backend Engineer") counts only when its
 # posting was read and asks under 3 years; set false to also take plain titles whose text was never read.
