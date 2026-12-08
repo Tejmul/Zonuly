@@ -305,3 +305,10 @@ def test_global_remote_leads_remote_india(eng):  # noqa: F811
         s.commit()
     out = today10.run(now=NOW, recheck=False, link_check=False)
     assert [r["company"] for r in out["roles"]] == ["World", "IndiaRemote"]
+
+
+def test_a_perk_available_anywhere_is_not_a_worldwide_role():
+    from jobhunter import remote_policy as rp
+    perk = "Employee discounts – discounts you can access anywhere, anytime for all major shops."
+    assert rp.classify("Oxford / London / Manchester / Remote", perk).label != rp.WORLDWIDE
+    assert rp.classify("Remote", "Fully remote: we hire from anywhere in the world.").label == rp.WORLDWIDE
