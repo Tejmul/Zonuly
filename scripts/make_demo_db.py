@@ -167,6 +167,15 @@ def slim(con: sqlite3.Connection, existing: set[str]) -> dict:
                               "where eligibility_level = 'not_eligible' "
                               "and (description is not null or selection_why is not null)")
             out["not_eligible_texts_dropped"] = cur.rowcount
+    # 2026-12-08 (his choice "1", when the daily snapshot first ran at 248 MB): the old Bengaluru / Hyderabad
+    # lane's long explanations — each role's selection breakdown (~11 MB) and each company's decision
+    # questions (~8 MB). The scores, bands and verdicts stay; only the "why" text is left on his machine.
+    if "job" in existing:
+        cur = con.execute("update job set selection_why = null where selection_why is not null")
+        out["selection_why_dropped"] = cur.rowcount
+    if "companydecision" in existing:
+        cur = con.execute("update companydecision set why = null where why is not null")
+        out["decision_why_dropped"] = cur.rowcount
     compacted = 0
     for table, column in _JSON_COLUMNS:
         if table not in existing:
