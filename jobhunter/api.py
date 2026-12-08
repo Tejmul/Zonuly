@@ -954,12 +954,29 @@ def decide_company(company_id: int) -> dict:
 def apply_list(day: str | None = None, status: str | None = None, limit: int = Query(50, le=500)) -> dict:
     """Today's 10 (P6): the live suggestions (or one day's list, or a status filter) as Apply-page cards,
     and the count per status."""
-    from jobhunter import today10
+    from jobhunter import apply_publish, today10
 
     statuses = tuple(x for x in (status or "").split(",") if x) or None
+    pub = apply_publish.published_for_public()      # the public instance: the list pushed after its snapshot
+    if pub is not None:
+        return {"today": today10.ist_day(), "cards": apply_publish.listing_from(pub, day=day, statuses=statuses,
+                                                                                limit=limit),
+                "counts": pub["counts"], "published_at": pub["published_at"]}
     with get_session() as s:
         return {"today": today10.ist_day(), "cards": today10.listing(s, day=day, statuses=statuses, limit=limit),
                 "counts": today10.counts(s)}
+
+
+@app.post("/api/apply/refresh")
+def apply_refresh() -> dict:
+    """The Apply page's Refresh (2026-12-08): the untouched suggestions are refreshed away, a new set is picked, and
+    the list is pushed to GitHub for the public page — as a background task (poll /api/tasks/{id}). Never on the
+    public instance."""
+    from jobhunter import today10
+
+    if access.PUBLIC:
+        raise HTTPException(403, "Not available on the public instance.")
+    return {"task_id": _run_task("apply-refresh", today10.refresh_and_publish)}
 
 
 @app.get("/api/opportunities")
@@ -1029,6 +1046,18 @@ def csv_latest_file():
 class ApplyMark(BaseModel):
     status: Literal["applied", "skipped", "not_eligible"]
     note: str | None = None
+
+
+def _today10_block(session) -> dict:
+    """The Today page's apply list: this morning's (and any Refresh's) cards — the published copy on the public
+    instance when it is newer than the snapshot."""
+    from jobhunter import apply_publish
+    from jobhunter import today10 as _today10
+
+    pub = apply_publish.published_for_public()
+    if pub is not None:
+        return {"cards": apply_publish.listing_from(pub, day=_today10.ist_day(), limit=10), "counts": pub["counts"]}
+    return {"cards": _today10.listing(session, day=_today10.ist_day(), limit=10), "counts": _today10.counts(session)}
 
 
 @app.post("/api/apply/{app_id}")
@@ -2060,8 +2089,7 @@ def today_page() -> dict:
             "roles": {"open": metrics.roles_open(session), "closed": metrics.roles_closed(session),
                       "new_today": metrics.roles_new_today(session, now)},
             # P6: Today's 10 — this morning's list and the count per status
-            "today10": {"cards": _today10.listing(session, day=_today10.ist_day(), limit=10),
-                        "counts": _today10.counts(session)},
+            "today10": _today10_block(session),
             # P5: bounces from his n8n result sheets, verified vs found — the last batch with results
             "bounce_batch": (f"CSV{_bn}" if (_bn := metrics.last_reported_batch(session)) is not None else None),
             "bounce_rate": metrics.bounce_rate_by_status(session, _bn),

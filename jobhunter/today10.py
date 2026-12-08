@@ -31,6 +31,12 @@ Status flow: suggested → applied | skipped | not_eligible; applied → referra
 CSV carried the ask) → replied | interview | offer | rejected; suggested for 3 days untouched → closed.
 Every change is an ApplicationEvent.
 
+REFRESH (2026-12-08, his ask: "in the apply page when ever some one press refresh change the jobs and also push
+the new data to github"): `refresh()` closes every untouched suggestion as "refreshed away" (an event each, nothing
+deleted), picks a full new COUNT from the roles still waiting, and `apply_publish.publish()` uploads the list to
+GitHub. A refreshed-away role rests `today10.refresh_rest_days` and may then be offered again; one he marked, or
+that rolled off, never is.
+
 Layering: pipeline level (db, csvout, company_score, poller, pay, remote_policy, referrals); api, the
 CLI and the schedule above.
 """
@@ -40,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -63,6 +70,7 @@ ROLL_OFF_DAYS = int(_C.get("roll_off_days", 3))
 NEW_BOOST = float(_C.get("new_today_boost", 10))
 POOL = int(_C.get("recheck_pool", 40))          # boards re-read: the companies of the best POOL candidates
 LINK_CHECK = bool(_C.get("link_check", True))
+REST_DAYS = int(_C.get("refresh_rest_days", 3))  # a role refreshed away is not offered again for this long
 REPORT_DIR = ROOT / "data" / "reports"
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -147,7 +155,7 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
     from jobhunter import csvout, fresher
 
     skipped = skipped if skipped is not None else {}
-    taken = {a.job_id for a in session.exec(select(Application)).all() if not _superseded(a)}
+    taken = {a.job_id for a in session.exec(select(Application)).all() if not _free(a, now)}
     live_companies = set(session.exec(select(Application.company_id).where(
         col(Application.status).in_(LIVE), col(Application.company_id).is_not(None))).all())
     since = now - timedelta(days=days)
@@ -254,8 +262,30 @@ def check_links(urls: list[str]) -> dict[str, tuple[str, int]]:
 SUPERSEDED = "superseded by a same-day re-run"
 
 
+REFRESHED = "refreshed away: he asked for other roles"
+
+
+def _last_note(a: Application) -> str:
+    return (a.notes or "").rsplit("\n", 1)[-1]
+
+
 def _superseded(a: Application) -> bool:
-    return a.status == "closed" and SUPERSEDED in (a.notes or "")
+    # the LAST note decides: a superseded role offered again and then rolled off is closed for good
+    return a.status == "closed" and _last_note(a).startswith(SUPERSEDED)
+
+
+def _refreshed(a: Application) -> bool:
+    return a.status == "closed" and _last_note(a).startswith(REFRESHED)
+
+
+def _replaced(a: Application) -> bool:
+    """Closed by a re-run or a Refresh, not by anything he did: left out of a day's list and its count."""
+    return _superseded(a) or _refreshed(a)
+
+
+def _free(a: Application, now: datetime) -> bool:
+    """The role behind this row may be offered again: superseded, or refreshed away over REST_DAYS ago."""
+    return _superseded(a) or (_refreshed(a) and (a.status_at or now) <= now - timedelta(days=REST_DAYS))
 
 
 def redo_day(session, day: str, now: datetime) -> int:
@@ -298,9 +328,10 @@ def _set(session, a: Application, status: str, *, by: str, note: str | None = No
 
 
 def run(*, now: datetime | None = None, recheck: bool = True, link_check: bool | None = None,
-        write_report: bool = True, budget_s: int = 600, redo: bool = False) -> dict:
+        write_report: bool = True, budget_s: int = 600, redo: bool = False, full: bool = False) -> dict:
     """Make today's list. Idempotent for a day: a second run tops it up to COUNT, never replaces it —
-    unless redo, which supersedes the day's untouched suggestions first."""
+    unless redo, which supersedes the day's untouched suggestions first. full (a Refresh): pick COUNT new
+    roles whatever was already marked today."""
     from jobhunter import poller
 
     init_db()
@@ -313,8 +344,8 @@ def run(*, now: datetime | None = None, recheck: bool = True, link_check: bool |
         superseded = redo_day(s, res.day, now) if redo else 0
         s.commit()
         have = sum(1 for a in s.exec(select(Application).where(Application.day == res.day)).all()
-                   if not _superseded(a))
-    want = max(0, COUNT - have)
+                   if not _replaced(a))
+    want = COUNT if full else max(0, COUNT - have)
     if want == 0:
         res.skipped["list already full for today"] = have
         return res.as_dict() | {"already": have}
@@ -373,6 +404,52 @@ def run(*, now: datetime | None = None, recheck: bool = True, link_check: bool |
     return res.as_dict()
 
 
+_refresh_lock = threading.Lock()
+
+
+def refresh(*, now: datetime | None = None, link_check: bool | None = None, budget_s: int = 240) -> dict:
+    """The Apply page's Refresh: other roles in place of the untouched ones. Every live suggestion closes as
+    REFRESHED, then a full COUNT is picked from what is still waiting (the boards are not re-read: the
+    morning run and the poll ticks keep them current; the apply links are checked). When nothing new is
+    waiting the shown list is left as it is."""
+    if not _refresh_lock.acquire(blocking=False):
+        return {"busy": True, "why": "a refresh is already running"}
+    try:
+        init_db()
+        now = now or utcnow()
+        with get_session() as s:
+            waiting = len(candidates(s, now, WIDEN_DAYS))       # the shown roles still count as taken here
+        if waiting == 0:
+            return {"refreshed_away": 0, "picked": 0, "why": "no other role passes the rules right now"}
+        n = 0
+        with get_session() as s:
+            for a in s.exec(select(Application).where(col(Application.status).in_(list(LIVE)))).all():
+                _set(s, a, "closed", by="tejmul", note=REFRESHED, now=now)
+                n += 1
+            s.commit()
+        out = run(now=now, recheck=False, link_check=link_check, budget_s=budget_s, full=True)
+        return {"refreshed_away": n, "waiting": waiting, **out}
+    finally:
+        _refresh_lock.release()
+
+
+def run_and_publish(**kw) -> dict:
+    """The 07:30 job: make the list, then push it to GitHub (apply_publish) so the public page has it."""
+    from jobhunter import apply_publish
+
+    out = run(**kw)
+    return out | {"publish": apply_publish.publish()}
+
+
+def refresh_and_publish(**kw) -> dict:
+    from jobhunter import apply_publish
+
+    out = refresh(**kw)
+    if out.get("busy"):
+        return out
+    return out | {"publish": apply_publish.publish()}
+
+
 # ------------------------------------------------------------------ reading the list
 
 def card(a: Application, job: Job | None, company: Company | None, now: datetime | None = None) -> dict:
@@ -409,15 +486,15 @@ def listing(session, *, day: str | None = None, statuses: tuple[str, ...] | None
     stmt = select(Application)
     if day:
         stmt = stmt.where(Application.day == day)
-        if not statuses:
-            stmt = stmt.where(~((Application.status == "closed") & col(Application.notes).contains(SUPERSEDED)))
     if statuses:
         stmt = stmt.where(col(Application.status).in_(list(statuses)))
     elif not day:
         stmt = stmt.where(col(Application.status).in_(list(LIVE)))
-    rows = session.exec(stmt.order_by(col(Application.day).desc(), col(Application.rank)).limit(limit)).all()
+    rows = session.exec(stmt.order_by(col(Application.day).desc(), col(Application.rank))).all()
+    if day and not statuses:
+        rows = [a for a in rows if not _replaced(a)]
     return [card(a, session.get(Job, a.job_id), session.get(Company, a.company_id) if a.company_id else None)
-            for a in rows]
+            for a in rows[:limit]]
 
 
 def counts(session) -> dict[str, int]:
@@ -508,4 +585,5 @@ def people_step(limit: int = 2, *, budget_s: int = 300) -> dict:
 
 
 __all__ = ["BUTTONS", "STATUSES", "card", "candidates", "check_links", "counts", "ist_day", "listing", "mark",
-           "pay_text", "people_step", "roll_off", "run", "write_md"]
+           "pay_text", "people_step", "refresh", "refresh_and_publish", "roll_off", "run", "run_and_publish",
+           "write_md"]

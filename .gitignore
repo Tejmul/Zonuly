@@ -68,5 +68,7 @@ data/paperclip.json
 
 # 2026-12-05: reports that list people and addresses (scripts/sent_emails.py) — never committed
 data/reports/
+# 2026-12-08: the apply list as pushed to the GitHub release (jobhunter/apply_publish.py), not committed
+data/public/
 # 2026-12-02: scripts/remote_intl_hunt.py output (public postings; regenerated on demand)
 data/remote_intl/

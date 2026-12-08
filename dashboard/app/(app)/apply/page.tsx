@@ -8,11 +8,16 @@
  *
  *  GET /api/apply (the live list, one day, or a status), POST /api/apply/{id} for the buttons.
  *  The buttons are not offered on the public instance, and the API refuses them there.
+ *
+ *  Refresh (2026-12-08): on his own instance, POST /api/apply/refresh — the untouched cards are
+ *  refreshed away, a new set is picked, and the list is pushed to GitHub (a background task,
+ *  polled at /api/tasks/{id}). On the public instance it re-reads the list, which comes from
+ *  that push.
  */
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { useApi, type ApplyCard, type ApplyPayload } from "@/lib/api";
+import { api, useApi, type ApplyCard, type ApplyPayload, type Task } from "@/lib/api";
 import { useAccess } from "@/components/access";
 import { PageHead } from "@/components/shell";
 import { ErrorNote, Loading } from "@/components/ui/primitives";
@@ -27,6 +32,22 @@ const VIEWS: { key: string; label: string; status: string }[] = [
   { key: "not_eligible", label: "Not eligible", status: "not_eligible" },
   { key: "closed", label: "Closed", status: "closed" },
 ];
+type RefreshResult = {
+  busy?: boolean;
+  why?: string;
+  refreshed_away?: number;
+  picked?: number;
+  publish?: { pushed?: boolean; error?: string; skipped?: string };
+};
+
+function refreshLine(r: RefreshResult): string {
+  if (r.busy) return "A refresh is already running.";
+  if (!r.picked) return r.why ? `Kept the list: ${r.why}.` : "No new role passed the rules; the list is unchanged.";
+  const pub = r.publish;
+  const pushed = pub?.pushed ? "pushed to GitHub" : `not pushed to GitHub (${pub?.error ?? pub?.skipped ?? "unknown"})`;
+  return `${r.picked} new role${r.picked === 1 ? "" : "s"} in place of ${r.refreshed_away ?? 0} · ${pushed}.`;
+}
+
 const COUNT_ORDER = ["suggested", "applied", "referral_requested", "replied", "interview", "offer", "rejected", "skipped", "not_eligible", "closed"];
 
 export default function ApplyPage() {
@@ -39,6 +60,41 @@ export default function ApplyPage() {
   if (day) params.set("day", day);
   const { data, error, status, loading, reload } = useApi<ApplyPayload>(`/api/apply?${params.toString()}`);
   const marks = useApplyMarks();
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<{ text: string; bad: boolean } | null>(null);
+
+  // his instance: other roles in place of the untouched ones, then the list goes to GitHub.
+  // The public instance only re-reads (the API refuses the POST there).
+  const refresh = useCallback(async () => {
+    if (publicInstance) {
+      void reload();
+      return;
+    }
+    setRefreshing(true);
+    setRefreshNote(null);
+    try {
+      const { task_id } = await api.post<{ task_id: string }>("/api/apply/refresh");
+      let task = await api.get<Task>(`/api/tasks/${task_id}`);
+      while (task.status === "running") {
+        await new Promise((r) => setTimeout(r, 2000));
+        task = await api.get<Task>(`/api/tasks/${task_id}`);
+      }
+      if (task.status === "error") {
+        setRefreshNote({ text: `Refresh failed: ${task.error ?? "unknown error"}`, bad: true });
+      } else {
+        const r = (task.result ?? {}) as RefreshResult;
+        setRefreshNote({ text: refreshLine(r), bad: Boolean(r.picked && !r.publish?.pushed) });
+      }
+      setView("todo");
+      setDay("");
+      await reload();
+    } catch (e) {
+      setRefreshNote({ text: `Refresh failed: ${e instanceof Error ? e.message : String(e)}`, bad: true });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [publicInstance, reload]);
+  const spinning = loading || refreshing;
 
   const cards = useMemo(() => (data?.cards ?? []).map(marks.view), [data, marks.view]);
   // the counts move with the buttons, without refetching the list (a marked card stays on screen
@@ -65,8 +121,14 @@ export default function ApplyPage() {
         </>
       }
       action={
-        <button type="button" onClick={() => void reload()} disabled={loading} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-3 text-[12.5px] text-ink-2 hover:text-ink disabled:opacity-50">
-          <RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Refresh
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={spinning}
+          title={publicInstance ? "Read the latest list" : "New roles in place of the untouched ones, then push the list to GitHub"}
+          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-line px-3 text-[12.5px] text-ink-2 hover:text-ink disabled:opacity-50"
+        >
+          <RefreshCw size={13} className={spinning ? "animate-spin" : ""} /> {refreshing ? "Finding new roles…" : "Refresh"}
         </button>
       }
     />
@@ -122,6 +184,10 @@ export default function ApplyPage() {
           {data?.today ? <span className="ml-auto text-ink-3">today is {data.today} (IST)</span> : null}
         </p>
       </section>
+
+      {refreshNote ? (
+        <p role="status" className={`plate px-4 py-2.5 text-[12.5px] ${refreshNote.bad ? "border-ink" : "text-ink-2"}`}>{refreshNote.text}</p>
+      ) : null}
 
       {marks.error ? (
         <p role="alert" className="plate border-ink px-4 py-2.5 text-[12.5px]">Could not mark it: {marks.error}</p>

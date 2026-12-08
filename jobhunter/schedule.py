@@ -306,7 +306,7 @@ RUNNERS: dict[str, str] = {
     "poll.hot": "jobhunter.poller:poll_hot",          # P1
     "poll.warm": "jobhunter.tick:nightly_refresh",    # P1: the feeds' full read, then the warm-tier boards
     "poll.cold": "jobhunter.poller:poll_cold",        # P1
-    "today10": "jobhunter.today10:run",               # P6
+    "today10": "jobhunter.today10:run_and_publish",   # P6; the list is then pushed to GitHub (apply_publish)
     "index.discover": "jobhunter.index_discover:run",  # P2
     "feeds.fast": "jobhunter.feeds:run_fast",          # P3
     "funding.rss": "jobhunter.feeds:run_funding",      # P3
