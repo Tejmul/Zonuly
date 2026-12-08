@@ -80,6 +80,9 @@ SUBJECT_WEIGHTS = dict(_C.get("subjects") or {"role_at": 55, "question_role": 25
 TEMPLATES = dict(_C.get("templates") or {})
 LINKS = dict((CONFIG.get("outreach") or {}).get("links") or {})
 ALLOW_UNKNOWN_ELIGIBILITY = bool(_T.get("allow_unknown_eligibility", False))
+#: 2026-10-26 his bar ("stipend < ₹40k = reject"); 2026-12-08: Today's 10 offered ₹5k/month Bengaluru internships
+#: because the list never read the stipend
+STIPEND_MIN = int(_T.get("stipend_min_inr_month", 40000))
 # csv.unknown_pay_min_score overrides targeting's for the CSV only (2026-12-06, option 2: 35, with big names,
 # gig marketplaces and IT-services / staffing firms left out — company_excluded)
 UNKNOWN_PAY_MIN_SCORE = float(_C.get("unknown_pay_min_score", _T.get("unknown_pay_min_score", 45)))
@@ -397,6 +400,9 @@ def role_ok(job: Job, company: Company, now: datetime, *, max_age_days: int | No
     pol = rp.classify(job.location, job.description)
     if not pol.eligible and not (ALLOW_UNKNOWN_ELIGIBILITY and pol.label == rp.UNKNOWN):
         return f"cannot hire from India ({pol.label})"
+    monthly = job.stipend_inr_month or norm.monthly_inr_pay(job.salary_raw, job.description)
+    if monthly and monthly < STIPEND_MIN:
+        return f"stipend ₹{monthly:,}/month under ₹{STIPEND_MIN:,}"
     v = paymod.verdict(paymod.job_pay(job, company))
     if v == "below":
         return "pay below the floor"

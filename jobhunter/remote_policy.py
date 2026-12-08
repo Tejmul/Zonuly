@@ -117,6 +117,10 @@ def classify(location: str | None, description: str | None = None, *, jsonld: di
         w = 0.7 if strict else WEIGHT[WORLDWIDE]
         why = f"location: {loc.strip()[:120]}" if loc.strip() else "the posting says it hires from anywhere"
         return Policy(WORLDWIDE, w, why + (f"; but: {_quote(desc, strict)}" if strict else ""))
+    if re.search(r"\bremote\b", loc, re.I) and norm._RF_CLOSED.search(loc):
+        # "London or remote within the UK", "Remote (US)": the posting's own place names where the remote is —
+        # a "global" elsewhere in the text (a global company, global customers) does not open it (2026-12-08)
+        return Policy(REGION_LOCKED, WEIGHT[REGION_LOCKED], f"remote only within: {loc.strip()[:120]}")
     world = _WORLD.search(desc)
     if world and re.search(r"\bremote\b", loc + " " + desc[:3000], re.I):
         strict = _STRICT_HOURS.search(desc)
@@ -129,6 +133,15 @@ def classify(location: str | None, description: str | None = None, *, jsonld: di
         return Policy(TIMEZONE_BAND, WEIGHT[TIMEZONE_BAND], _quote(loc + " " + desc, band))
     return Policy(UNKNOWN, WEIGHT[UNKNOWN], "nothing in the posting says who it can hire" if (loc or desc)
                   else "no location or text")
+
+
+def is_remote(location: str | None, description: str | None, pol: Policy | None = None) -> bool:
+    """A role he can do from home in India (2026-12-08, Today's 10): worldwide / anywhere, or remote from India
+    ("Remote - India"). An office job in Bengaluru is india_explicit but not remote."""
+    pol = pol or classify(location, description)
+    if pol.label == WORLDWIDE:
+        return True
+    return pol.label == INDIA_EXPLICIT and norm.remote_from_india(location, description)
 
 
 def company_policy(policies: list[Policy]) -> Policy:

@@ -1170,6 +1170,9 @@ today10:
   people_per_tick: 2      # Applied companies given the free people search in each tick
   # 2026-12-08 ("when ever some one press refresh change the jobs and also push the new data to github"):
   # Refresh on the Apply page closes the untouched suggestions and picks a new set; the list then goes to GitHub.
+  worldwide_boost: 15     # 2026-12-08: points for a role that hires worldwide, so global remote leads remote-India
+  remote_only: true       # 2026-12-08 ("i asked for remote jobs"): worldwide remote or remote from India; an
+                          #   office job in Bengaluru is not on the list. false = the India lane's office roles too
   refresh_rest_days: 3    # a role refreshed away is not offered again for this long (marked ones never are)
   publish:                # jobhunter/apply_publish.py: data/public/apply.json → the release asset, after a
     enabled: true         #   Refresh and after the 07:30 list; the public instance reads it when newer than
