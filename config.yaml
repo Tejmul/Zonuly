@@ -1177,6 +1177,7 @@ today10:
     release: public-data
     asset: apply.json
     cache_seconds: 60     # how long the public instance keeps the copy it read
+    workflow: snapshot.yml   # the deploy snapshot.publish starts after uploading demo.db.gz to the same release
 # P10.3 (2026-12-07, system docs/P10-PEOPLE-BRIEF-2026-12.md): the role gate takes fresher AND early-career roles
 # (jobhunter/fresher.level → Job.eligibility_level). A plain title ("Backend Engineer") counts only when its
 # posting was read and asks under 3 years; set false to also take plain titles whose text was never read.
@@ -1329,6 +1330,9 @@ schedule:
     funding.formd:  {label: com.zonuly.funding.formd, command: [schedule, run, funding.formd], at: "06:00", budget_seconds: 900, lock: data/funding.lock, enabled: false}
     index.discover: {label: com.zonuly.index.discover, command: [schedule, run, index.discover], at: "02:40", budget_seconds: 10800, lock: data/index.lock, enabled: true}   # P2; daily since 2026-12-07 (Tejmul: "keep it for everyday"), after poll.warm
     today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: true}    # P6
+    # 2026-12-08 ("the apply list and other list should get updated daily"): the public instance's snapshot, rebuilt
+    # and uploaded to the GitHub release public-data, then the deploy started (jobhunter/snapshot_publish.py)
+    snapshot.publish: {label: com.zonuly.snapshot.publish, command: [schedule, run, snapshot.publish], at: "08:12", budget_seconds: 3000, lock: data/snapshot-publish.lock, enabled: true}
     # P9.6 (social brief, 2026-12-06): Bluesky is one long-lived process (launchd KeepAlive); the rest are timed.
     # Mastodon every 45 min from :22 (the brief's :20 would sit beside the tick's :05/:35 runs less evenly).
     social.bluesky:  {label: com.zonuly.social.bluesky, command: [social, bluesky], keep_alive: true, throttle_seconds: 60, lock: none, log: social-bluesky, enabled: true}

@@ -307,6 +307,7 @@ RUNNERS: dict[str, str] = {
     "poll.warm": "jobhunter.tick:nightly_refresh",    # P1: the feeds' full read, then the warm-tier boards
     "poll.cold": "jobhunter.poller:poll_cold",        # P1
     "today10": "jobhunter.today10:run_and_publish",   # P6; the list is then pushed to GitHub (apply_publish)
+    "snapshot.publish": "jobhunter.snapshot_publish:run",  # 2026-12-08: the public instance's daily snapshot
     "index.discover": "jobhunter.index_discover:run",  # P2
     "feeds.fast": "jobhunter.feeds:run_fast",          # P3
     "funding.rss": "jobhunter.feeds:run_funding",      # P3
@@ -326,7 +327,7 @@ RUNNERS: dict[str, str] = {
 #: job -> scrape_run kind
 RUN_KIND = {"poll.hot": "scrape", "poll.warm": "scrape", "poll.cold": "scrape", "feeds.fast": "scrape",
             "funding.rss": "discover", "funding.formd": "discover", "index.discover": "discover",
-            "today10": "export", "social.mastodon": "scrape", "social.hn": "scrape", "social.x_api": "scrape", "social.x": "scrape",
+            "today10": "export", "snapshot.publish": "export", "social.mastodon": "scrape", "social.hn": "scrape", "social.x_api": "scrape", "social.x": "scrape",
             "social.classify": "enrich", "people.recompute": "enrich",
             "people.ats": "enrich", "people.github": "enrich", "people.team_pages": "enrich",
             "people.socialbios": "enrich"}

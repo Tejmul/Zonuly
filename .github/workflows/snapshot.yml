@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 2026-12-08: his machine's daily snapshot.publish uploads a fresh snapshot to the release public-data and
+  # starts this run; scripts/pick_snapshot.py ships it when it is newer and cut for this code's schema.
+  workflow_dispatch:
 
 jobs:
   smoke:
@@ -15,6 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen --no-dev
+      - run: uv run --frozen --no-dev python scripts/pick_snapshot.py
       - run: gunzip -k demo.db.gz
       - run: uv run --frozen --no-dev python scripts/smoke.py --db demo.db
 
@@ -23,7 +27,7 @@ jobs:
   # so Development is the live backend the Vercel dashboard proxies to.
   deploy:
     needs: smoke
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency: { group: catalyst-deploy, cancel-in-progress: false }
     env:
@@ -35,6 +39,7 @@ jobs:
         with: { node-version: 20 }
       - run: npm install -g zcatalyst-cli@1.28.0
       - run: uv sync --frozen --no-dev
+      - run: uv run --frozen --no-dev python scripts/pick_snapshot.py
       - run: uv run --frozen --no-dev python scripts/build_catalyst.py
         # Sign-in settings ride into app-config.json from repository secrets (never the repo).
         # Unset secrets are simply left out; ZONULY_AUTH=1 is what turns the login gate on.
