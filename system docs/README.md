@@ -24,6 +24,7 @@ Every design document for the project, in reading order. When two disagree,
 | tool | [REA-INTEGRATION.md](REA-INTEGRATION.md) | REA, the reverse-engineering MCP, registered for this repo only: how a new source's JSON API is found before its scraper is written. |
 | tool | [PAPERCLIP-INTEGRATION.md](PAPERCLIP-INTEGRATION.md) | Paperclip, the agent orchestrator (standalone, `~/.paperclip`, loopback :3100): the Lead / Builder / Reviewer roster that works on this repo in git worktrees, and the rules they carry. |
 | draft | [GEMINI.md](GEMINI.md) | Sequential typed agents, tool-loop and schema guardrails, the clickable Provenance Panel. |
+| on hold | [APPLY-AGENT-PLAN-2026-12.md](APPLY-AGENT-PLAN-2026-12.md) | **The Apply-button agent, researched 2026-12-09 and on hold** (*"for now dont build any feature regarding agent"*): resolve the real form, read its questions without a browser, answer from resume + answer bank, ask him once by phone, fill a visible Chrome, he approves, submit, prove it landed; captchas handed to him. Six phases, none approved. Research notes in [apply-agent-research/](apply-agent-research/). |
 
 ## Generated, not written
 
