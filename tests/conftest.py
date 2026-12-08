@@ -39,3 +39,13 @@ def _no_run_recording_into_the_live_db():
     runs.use_session(None)
     yield
     runs.use_session(None)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_visa_registers(monkeypatch, tmp_path_factory):
+    """No test reads the sponsor lists downloaded on this machine (2026-12-09, data/visa_registers/): a company
+    called "London" in a test matched a real London firm. A test that wants lists writes its own."""
+    from jobhunter import visa_registers
+
+    monkeypatch.setattr(visa_registers, "DIR", tmp_path_factory.mktemp("visa_registers"))
+    visa_registers._index.cache_clear()

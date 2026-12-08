@@ -1190,9 +1190,16 @@ today10:
 # without a lottery or a sponsor licence (Germany: EU Blue Card / skilled-worker visa). The UK and the Netherlands need
 # a licensed sponsor and the US the H-1B lottery, so there only the posting's own offer counts. A posting that asks for
 # existing work authorisation, says it does not sponsor, or asks for a language other than English has no route.
+# Also (2026-12-09, "see company and add thats it"): a full-time role in any country with a public sponsor list goes on
+# when its company is on it (jobhunter/visa_registers.py) — UK licensed sponsors, Dutch IND recognised sponsors,
+# Canada's positive-LMIA employers (software / IT occupations), the US H-1B employer data hub. Refreshed weekly
+# (schedule job visa.registers) into data/visa_registers/.
 visa_route:
   enabled: true
   open_countries: [germany]
+  registers:
+    dir: data/visa_registers
+    ca_quarters: 4        # Canada: the last four quarterly LMIA lists
 # P10.3 (2026-12-07, system docs/P10-PEOPLE-BRIEF-2026-12.md): the role gate takes fresher AND early-career roles
 # (jobhunter/fresher.level → Job.eligibility_level). A plain title ("Backend Engineer") counts only when its
 # posting was read and asks under 3 years; set false to also take plain titles whose text was never read.
@@ -1347,6 +1354,8 @@ schedule:
     today10:        {label: com.zonuly.today10, command: [schedule, run, today10], at: "07:30", budget_seconds: 600, lock: data/today10.lock, enabled: true}    # P6
     # 2026-12-08 ("the apply list and other list should get updated daily"): the public instance's snapshot, rebuilt
     # and uploaded to the GitHub release public-data, then the deploy started (jobhunter/snapshot_publish.py)
+    # 2026-12-09: the public visa-sponsor lists (jobhunter/visa_registers.py), Mondays
+    visa.registers: {label: com.zonuly.visa.registers, command: [schedule, run, visa.registers], at: "04:47", weekday: 1, budget_seconds: 900, lock: data/visa-registers.lock, enabled: true}
     snapshot.publish: {label: com.zonuly.snapshot.publish, command: [schedule, run, snapshot.publish], at: "08:12", budget_seconds: 3000, lock: data/snapshot-publish.lock, enabled: true}
     # P9.6 (social brief, 2026-12-06): Bluesky is one long-lived process (launchd KeepAlive); the rest are timed.
     # Mastodon every 45 min from :22 (the brief's :20 would sit beside the tick's :05/:35 runs less evenly).

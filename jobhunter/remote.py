@@ -95,12 +95,15 @@ class Target:
 
 # ZONULY ▸ decision · remote from india ▸ decision · remote-from-india targets ▸ remote.qualifying(): Return True when a job qualifies as a remote target: remote from India, tech, non-senior, full-time.
 def qualifying(job: Job) -> bool:
-    """Return True when a job qualifies as a remote target: remote from India, tech, non-senior, full-time.
+    """Return True when a job qualifies as a remote target: remote from India (or abroad with a visa route,
+    2026-12-09), tech, non-senior, full-time.
 
     Also rejects place-restricted titles and URLs scraped as titles.
     """
     t = job.title or ""
-    return (remote_from_india(job.location, job.description) and bool(TECH.search(t))
+    from jobhunter import visa_route       # 2026-12-09: a full-time role abroad with a visa route qualifies too
+    where_ok = remote_from_india(job.location, job.description) or visa_route.of_job(job) is not None
+    return (where_ok and bool(TECH.search(t))
             and not NOT_TECH.search(t) and not SENIOR.search(t) and not job.is_senior
             and not NOT_FULL_TIME.search(t) and not place_restricted_title(t)
             and not re.search(r"https?://|www\.", t))         # a URL scraped as the title is not a role
