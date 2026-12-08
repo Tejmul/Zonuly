@@ -70,6 +70,10 @@ ROLL_OFF_DAYS = int(_C.get("roll_off_days", 3))
 NEW_BOOST = float(_C.get("new_today_boost", 10))
 POOL = int(_C.get("recheck_pool", 40))          # boards re-read: the companies of the best POOL candidates
 LINK_CHECK = bool(_C.get("link_check", True))
+#: 2026-12-08: global remote first ("we built a system of global us uk and germany … remote jobs"): the score's
+#: remote part rates "hires in India" (1.0) above "hires worldwide" (0.85), which put India-remote roles on top
+WORLD_BOOST = float(_C.get("worldwide_boost", 15))
+REMOTE_ONLY = bool(_C.get("remote_only", True))  # 2026-12-08: remote roles only (worldwide or remote from India)
 REST_DAYS = int(_C.get("refresh_rest_days", 3))  # a role refreshed away is not offered again for this long
 REPORT_DIR = ROOT / "data" / "reports"
 IST = ZoneInfo("Asia/Kolkata")
@@ -107,11 +111,13 @@ class Result:
     recheck: dict = field(default_factory=dict)
     links: dict = field(default_factory=dict)
     rolled_off: int = 0
+    dropped: int = 0
     report: str | None = None
 
     def as_dict(self) -> dict:
         return {"day": self.day, "picked": len(self.picks), "days_used": self.days_used, "skipped": self.skipped,
-                "recheck": self.recheck, "links": self.links, "rolled_off": self.rolled_off, "report": self.report,
+                "recheck": self.recheck, "links": self.links, "rolled_off": self.rolled_off, "dropped": self.dropped,
+                "report": self.report,
                 "roles": [{"job_id": p.job.id, "company": p.company.name, "role": p.job.title,
                            "score": p.score, "reason": p.reason} for p in self.picks]}
 
@@ -143,6 +149,14 @@ def reason_line(job: Job, company: Company, pol: rp.Policy, p: paymod.Pay, new_t
     if company.company_score:
         bits.append(f"company score {company.company_score:g}")
     return " · ".join(bits)
+
+
+def remote_problem(job: Job) -> str | None:
+    """Why this role is not on a remote list (None = it is remote): his ask of 2026-12-08 — "i asked for remote
+    jobs … but in apply most jobs which are getting pushed are Indian jobs". today10.remote_only switches it."""
+    if REMOTE_ONLY and not rp.is_remote(job.location, job.description):
+        return "not remote (an office or hybrid role)"
+    return None
 
 
 def _skip(out: dict, why: str) -> None:
@@ -178,9 +192,9 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
         if c is None or c.status is not None or c.do_not_contact:
             _skip(skipped, "company inactive or do-not-contact")
             continue
-        why = csvout.role_ok(j, c, now, max_age_days=days, unknown_pay_min=0)
+        why = csvout.role_ok(j, c, now, max_age_days=days, unknown_pay_min=0) or remote_problem(j)
         if why:
-            _skip(skipped, why.split(" (")[0])
+            _skip(skipped, why.split(" (")[0].split(" ₹")[0])
             continue
         by_company.setdefault(j.company_id, []).append(j)
     picks: list[Pick] = []
@@ -198,7 +212,8 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
         for j in roles:
             score = j.apply_score if j.apply_score is not None else cs.apply_score(j, c, parts)
             new = (j.first_seen_at or datetime.min) >= day_ago or (j.posted_at or datetime.min) >= day_ago
-            total = round(score + (NEW_BOOST if new else 0), 1)
+            world = WORLD_BOOST if rp.classify(j.location, j.description).label == rp.WORLDWIDE else 0
+            total = round(score + (NEW_BOOST if new else 0) + world, 1)
             key = (total, j.eligibility_level == fresher.FRESHER, _when(j) or datetime.min)
             if best is None or key > best[0]:
                 best = (key, j, total, new)
@@ -278,9 +293,16 @@ def _refreshed(a: Application) -> bool:
     return a.status == "closed" and _last_note(a).startswith(REFRESHED)
 
 
+DROPPED = "dropped: no longer passes the rules"
+
+
+def _dropped(a: Application) -> bool:
+    return a.status == "closed" and _last_note(a).startswith(DROPPED)
+
+
 def _replaced(a: Application) -> bool:
-    """Closed by a re-run or a Refresh, not by anything he did: left out of a day's list and its count."""
-    return _superseded(a) or _refreshed(a)
+    """Closed by a re-run, a Refresh or a rule, not by anything he did: left out of a day's list and its count."""
+    return _superseded(a) or _refreshed(a) or _dropped(a)
 
 
 def _free(a: Application, now: datetime) -> bool:
@@ -295,6 +317,25 @@ def redo_day(session, day: str, now: datetime) -> int:
     for a in session.exec(select(Application).where(Application.day == day, Application.status == "suggested")).all():
         _set(session, a, "closed", by="system", note=SUPERSEDED, now=now)
         n += 1
+    return n
+
+
+def drop_failing(session, now: datetime) -> int:
+    """Live suggestions that no longer pass the rules (closed on its board, a stipend read since, an office role
+    now that the list is remote only) close with the reason; their roles are not offered again."""
+    from jobhunter import csvout
+
+    n = 0
+    for a in session.exec(select(Application).where(col(Application.status).in_(list(LIVE)))).all():
+        job = session.get(Job, a.job_id)
+        company = session.get(Company, a.company_id) if a.company_id else None
+        if job is None or company is None:
+            why = "role or company gone"
+        else:   # the age rule is the roll-off's business, not this one's
+            why = csvout.role_ok(job, company, now, max_age_days=10_000, unknown_pay_min=0) or remote_problem(job)
+        if why:
+            _set(session, a, "closed", by="system", note=f"{DROPPED} ({why})", now=now)
+            n += 1
     return n
 
 
@@ -341,6 +382,7 @@ def run(*, now: datetime | None = None, recheck: bool = True, link_check: bool |
     res = Result(day=ist_day(now))
     with get_session() as s:
         res.rolled_off = roll_off(s, now)
+        res.dropped = drop_failing(s, now)
         superseded = redo_day(s, res.day, now) if redo else 0
         s.commit()
         have = sum(1 for a in s.exec(select(Application).where(Application.day == res.day)).all()

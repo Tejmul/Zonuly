@@ -230,3 +230,78 @@ def test_fetch_busts_the_edge_cache_and_keeps_the_last_good_copy(monkeypatch):
     assert apply_publish.fetch(force=True) == good and "v" in seen[0]
     assert apply_publish.fetch(force=True) == good                      # a 404 blip keeps the last copy
     assert apply_publish.fetch() == good and len(seen) == 2             # cached: no third request
+
+
+# ------------------------------------------------------------------ 2026-12-08: remote only, the stipend bar
+
+def test_an_office_job_in_india_is_not_on_the_remote_list(eng):  # noqa: F811
+    from tests.test_p6_today10 import _company, _job
+    with Session(eng) as s:
+        _company(s, 1, "Office")
+        _job(s, 1, "Office", location="Bengaluru, Karnataka, India")
+        _company(s, 2, "Home")
+        _job(s, 2, "Home", location="Remote - India")
+        _company(s, 3, "World")
+        _job(s, 3, "World", location="Anywhere in the World", salary_max_lpa=None)
+        s.commit()
+    out = today10.run(now=NOW, recheck=False, link_check=False)
+    assert sorted(r["company"] for r in out["roles"]) == ["Home", "World"]
+    assert out["skipped"]["not remote"] == 1
+
+
+def test_a_low_rupee_stipend_is_refused_even_without_the_word_stipend(eng):  # noqa: F811
+    from tests.test_p6_today10 import _company, _job
+    with Session(eng) as s:
+        _company(s, 1, "Five")
+        _job(s, 1, "Five", title="Software Developer Intern", salary_max_lpa=None,
+             description="We hire new graduates. Pay: ₹5,000.00 - ₹10,000.00 per month. Python.")
+        _company(s, 2, "Stored")
+        _job(s, 2, "Stored", title="Frontend Developer Intern", salary_max_lpa=None, stipend_inr_month=7500)
+        _company(s, 3, "Good")
+        _job(s, 3, "Good", title="Backend Intern", salary_max_lpa=None,
+             description="We hire new graduates. Stipend: ₹60,000 per month. Python.")
+        s.commit()
+    out = today10.run(now=NOW, recheck=False, link_check=False)
+    assert [r["company"] for r in out["roles"]] == ["Good"]
+    assert out["skipped"]["stipend"] == 2
+
+
+def test_live_cards_that_fail_the_rules_now_are_dropped_and_the_list_topped_up(eng, monkeypatch):  # noqa: F811
+    from tests.test_p6_today10 import _company, _job
+    with Session(eng) as s:
+        _company(s, 1, "Office")
+        _job(s, 1, "Office", location="Hyderabad")
+        s.commit()
+    monkeypatch.setattr(today10, "REMOTE_ONLY", False)
+    today10.run(now=NOW, recheck=False, link_check=False)
+    with Session(eng) as s:
+        _company(s, 2, "Home")
+        _job(s, 2, "Home", location="Remote - India")
+        s.commit()
+    monkeypatch.setattr(today10, "REMOTE_ONLY", True)
+    out = today10.run(now=NOW + timedelta(hours=1), recheck=False, link_check=False)
+    assert out["dropped"] == 1 and [r["company"] for r in out["roles"]] == ["Home"]
+    with Session(eng) as s:
+        office = s.exec(select(Application).where(Application.company_id == 1)).one()
+        assert office.status == "closed" and "not remote" in office.notes and today10._dropped(office)
+        assert not today10._free(office, NOW + timedelta(days=30))
+
+
+def test_remote_within_the_uk_is_not_worldwide():
+    from jobhunter import remote_policy as rp
+    pol = rp.classify("London or remote within the UK", "A global fintech serving customers globally.")
+    assert pol.label == rp.REGION_LOCKED
+    assert rp.classify("Remote - India", "").label == rp.INDIA_EXPLICIT
+    assert rp.is_remote("Remote - India", "") and not rp.is_remote("Bengaluru, India", "")
+
+
+def test_global_remote_leads_remote_india(eng):  # noqa: F811
+    from tests.test_p6_today10 import _company, _job
+    with Session(eng) as s:
+        _company(s, 1, "IndiaRemote")
+        _job(s, 1, "IndiaRemote", location="Remote - India", salary_max_lpa=None)
+        _company(s, 2, "World")
+        _job(s, 2, "World", location="Anywhere in the World", salary_max_lpa=None)
+        s.commit()
+    out = today10.run(now=NOW, recheck=False, link_check=False)
+    assert [r["company"] for r in out["roles"]] == ["World", "IndiaRemote"]

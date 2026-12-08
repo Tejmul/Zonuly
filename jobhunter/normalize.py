@@ -739,6 +739,25 @@ def _monthly_inr(sentence: str) -> tuple[int, str] | None:
 
 
 # ZONULY ▸ pay · salary ▸ filtering · normalization · dedup fingerprint · salary ▸ normalize.parse_pay(): Read the internship stipend and the PPO / full-time package out of a posting.
+_INR_HINT = re.compile(r"₹|\binr\b|\brs\.?\s?\d|rupee", re.I)
+
+
+def monthly_inr_pay(*texts: str | None) -> int | None:
+    """A monthly pay figure in rupees ("Stipend: ₹5,000 per month", "Pay: ₹5,000.00 - ₹10,000.00 per month"),
+    or None (2026-12-08: the second wording had no stipend cue, so a ₹5k internship read as "pay not stated").
+    Only a sentence that names pay, a month and rupees counts."""
+    for text in texts:
+        if not text or not _INR_HINT.search(text):
+            continue
+        for sent in _sentences(text):
+            if (_STIPEND_CUE.search(sent) or _COMP_CUE.search(sent)) and _PER_MONTH.search(sent) \
+                    and _INR_HINT.search(sent):
+                hit = _monthly_inr(sent)
+                if hit:
+                    return hit[0]
+    return None
+
+
 def parse_pay(*texts: str | None) -> PayFacts:
     """Read the internship stipend and the PPO / full-time package out of a posting.
 
