@@ -87,6 +87,8 @@ _TITLE_EXCLUDE = re.compile(
     r"lab (?:engineer|assistant|technician|associate)|laboratory|"
     # 2026-12-06: "Junior Metallurgist / Engineer" reached the first found batch
     r"metallurg\w*|chemist|process engineer|production engineer|"
+    # 2026-12-09: "Food Developer (f/m/d)" at KoRo, a food brand, reached the Apply list's visa route
+    r"food (?:developer|scientist|technologist|engineer)|"
     r"technician|field|quality|qa manager|"
     r"apprentice|co[- ]?op)\b",
     re.I,

@@ -58,6 +58,7 @@ from sqlmodel import col, select
 from jobhunter import CONFIG, ROOT
 from jobhunter import pay as paymod
 from jobhunter import remote_policy as rp
+from jobhunter import visa_route as vr
 from jobhunter.db import Application, ApplicationEvent, AtsBoard, Company, Job, get_session, init_db, utcnow
 
 log = logging.getLogger(__name__)
@@ -74,6 +75,8 @@ LINK_CHECK = bool(_C.get("link_check", True))
 #: remote part rates "hires in India" (1.0) above "hires worldwide" (0.85), which put India-remote roles on top
 WORLD_BOOST = float(_C.get("worldwide_boost", 15))
 REMOTE_ONLY = bool(_C.get("remote_only", True))  # 2026-12-08: remote roles only (worldwide or remote from India)
+VISA_ROUTE = bool(_C.get("visa_route", True))    # 2026-12-09: roles abroad he could move for (jobhunter/visa_route.py)
+VISA_SLOTS = int(_C.get("visa_slots", 3))         # at most this many of them lifted into a list they would miss
 REST_DAYS = int(_C.get("refresh_rest_days", 3))  # a role refreshed away is not offered again for this long
 REPORT_DIR = ROOT / "data" / "reports"
 IST = ZoneInfo("Asia/Kolkata")
@@ -142,6 +145,9 @@ def reason_line(job: Job, company: Company, pol: rp.Policy, p: paymod.Pay, new_t
     bits = ["new today" if new_today else age]
     bits.append({rp.INDIA_EXPLICIT: "hires in India", rp.WORLDWIDE: "hires worldwide",
                  rp.TIMEZONE_BAND: "IST time-zone band", rp.UNKNOWN: "location not stated"}.get(pol.label, pol.label))
+    route = visa_route_of(job, pol)
+    if route:
+        bits[-1] = f"relocate: {route.why}"
     if p.known:
         v = paymod.verdict(p)
         bits.append(f"pay {pay_text(p)}" + (" ≥ $100k upside" if paymod.upside(p, pol.eligible) else "")
@@ -153,10 +159,19 @@ def reason_line(job: Job, company: Company, pol: rp.Policy, p: paymod.Pay, new_t
 
 def remote_problem(job: Job) -> str | None:
     """Why this role is not on a remote list (None = it is remote): his ask of 2026-12-08 — "i asked for remote
-    jobs … but in apply most jobs which are getting pushed are Indian jobs". today10.remote_only switches it."""
-    if REMOTE_ONLY and not rp.is_remote(job.location, job.description):
+    jobs … but in apply most jobs which are getting pushed are Indian jobs". today10.remote_only switches it.
+    A role abroad with a visa route (2026-12-09, "easy to migrate so show them") is on the list too."""
+    if REMOTE_ONLY and not rp.is_remote(job.location, job.description) and not visa_route_of(job):
         return "not remote (an office or hybrid role)"
     return None
+
+
+def visa_route_of(job: Job, pol: rp.Policy | None = None) -> vr.Route | None:
+    """The visa route of a region-locked role (None for any other label, or when the posting rules a move out)."""
+    if not VISA_ROUTE:
+        return None
+    pol = pol or rp.classify(job.location, job.description)
+    return vr.route(job.location, job.description, job.title) if pol.label == rp.REGION_LOCKED else None
 
 
 def _skip(out: dict, why: str) -> None:
@@ -192,7 +207,8 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
         if c is None or c.status is not None or c.do_not_contact:
             _skip(skipped, "company inactive or do-not-contact")
             continue
-        why = csvout.role_ok(j, c, now, max_age_days=days, unknown_pay_min=0) or remote_problem(j)
+        why = csvout.role_ok(j, c, now, max_age_days=days, unknown_pay_min=0,
+                                 visa_route=VISA_ROUTE) or remote_problem(j)
         if why:
             _skip(skipped, why.split(" (")[0].split(" ₹")[0])
             continue
@@ -224,6 +240,23 @@ def candidates(session, now: datetime, days: int, skipped: dict | None = None) -
     picks.sort(key=lambda x: (x.score, x.job.eligibility_level == fresher.FRESHER, _when(x.job) or datetime.min),
                reverse=True)          # P10.3: fresher before early career at an equal score
     return picks
+
+
+def with_visa_slots(picks: list[Pick], want: int) -> list[Pick]:
+    """A role abroad with a visa route ranks low (its region weighs 0.05 in apply_score), so it would never reach a
+    list of ten. Up to VISA_SLOTS of the best ones take the places of the lowest remote roles in the first `want`
+    (2026-12-09: "easy to migrate so show them"); the roles they displace follow, in their order."""
+    def visa(p: Pick) -> bool:
+        return visa_route_of(p.job, p.policy) is not None
+
+    top, rest = picks[:want], picks[want:]
+    lift = [p for p in rest if visa(p)][:max(0, VISA_SLOTS - sum(visa(p) for p in top))]
+    out = [i for i in range(len(top) - 1, -1, -1) if not visa(top[i])][:len(lift)]   # the lowest remote roles
+    lift = lift[:len(out)]
+    gone = {id(top[i]) for i in out}
+    lifted = {id(p) for p in lift}
+    return ([p for p in top if id(p) not in gone] + lift + [p for p in top if id(p) in gone]
+            + [p for p in rest if id(p) not in lifted])
 
 
 _FREEHIRE = re.compile(r"^https?://(?:www\.)?freehire\.me/jobs/([\w-]+)")
@@ -332,7 +365,8 @@ def drop_failing(session, now: datetime) -> int:
         if job is None or company is None:
             why = "role or company gone"
         else:   # the age rule is the roll-off's business, not this one's
-            why = csvout.role_ok(job, company, now, max_age_days=10_000, unknown_pay_min=0) or remote_problem(job)
+            why = csvout.role_ok(job, company, now, max_age_days=10_000, unknown_pay_min=0,
+                                 visa_route=VISA_ROUTE) or remote_problem(job)
         if why:
             _set(session, a, "closed", by="system", note=f"{DROPPED} ({why})", now=now)
             n += 1
@@ -408,6 +442,7 @@ def run(*, now: datetime | None = None, recheck: bool = True, link_check: bool |
         res.skipped = skipped | ({"superseded (redo)": superseded} if superseded else {})
         if len(picks) >= want:
             break
+    picks = with_visa_slots(picks, want)
     chosen: list[Pick] = []
     links: dict[str, tuple[str, int]] = {}
     pool = picks[: want * 3]
@@ -494,6 +529,14 @@ def refresh_and_publish(**kw) -> dict:
 
 # ------------------------------------------------------------------ reading the list
 
+def _eligibility(job: Job | None, pol: rp.Policy) -> dict:
+    """The tag and its evidence line; a region-locked role with a visa route shows the route and the line it rests on."""
+    route = visa_route_of(job, pol) if job else None
+    if route:
+        return {"eligibility": "visa_route", "eligibility_why": f"{route.why} — {route.quote}"}
+    return {"eligibility": pol.label, "eligibility_why": pol.why}
+
+
 def card(a: Application, job: Job | None, company: Company | None, now: datetime | None = None) -> dict:
     """One role as the Apply page shows it."""
     now = now or utcnow()
@@ -508,7 +551,7 @@ def card(a: Application, job: Job | None, company: Company | None, now: datetime
         "pay": pay_text(p),
         "pay_min_usd": p.min_usd, "pay_max_usd": p.max_usd, "pay_source": p.source,
         "upside": paymod.upside(p, pol.eligible),
-        "eligibility": pol.label, "eligibility_why": pol.why,
+        **_eligibility(job, pol),
         "posted_at": when.isoformat() if when else None,
         "posted_days": (now - when).days if when else None,
         "reason": a.reason,

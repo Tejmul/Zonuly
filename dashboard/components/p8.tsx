@@ -74,6 +74,7 @@ export const ELIGIBILITY_LABEL: Record<string, string> = {
   timezone_band: "Timezone band",
   unknown: "Eligibility unclear",
   region_locked: "Region-locked",
+  visa_route: "Visa route",
 };
 
 export function EligibilityTag({ label, why }: { label: string | null | undefined; why?: string | null }) {
