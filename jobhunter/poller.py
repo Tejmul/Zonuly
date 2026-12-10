@@ -452,8 +452,14 @@ def _rediscover(board_ids: list[int], deadline: float) -> dict:
 
 
 def poll(tiers: list[str] | None = None, *, budget_s: int = 600, everything: bool = False,
-         limit: int | None = None, rediscover: bool = True, board_ids: list[int] | None = None) -> dict:
-    """Read due boards (or every board, or exactly `board_ids`) until the budget runs out."""
+         limit: int | None = None, rediscover: bool = True, board_ids: list[int] | None = None,
+         ahead_s: int = 0) -> dict:
+    """Read due boards (or every board, or exactly `board_ids`) until the budget runs out.
+
+    ahead_s (2026-12-10): also take boards that fall due within this many seconds. A timetable job starts at a fixed
+    time, and a board it read N minutes in comes due N minutes after the next start — so without it every board after
+    the first minute waited a whole extra interval (the warm tier was read every 48 h, not 24: 3,773 of 5,215
+    BambooHR boards overdue). The scheduled runs pass their own budget; the overdue boards still go first."""
     from jobhunter.db import checkpoint
 
     init_db()
@@ -461,7 +467,8 @@ def poll(tiers: list[str] | None = None, *, budget_s: int = 600, everything: boo
     deadline = time.monotonic() + budget_s
     now = utcnow()
     with get_session() as s:
-        ids = list(board_ids) if board_ids is not None else due(s, tiers, now, everything=everything, limit=limit)
+        ids = list(board_ids) if board_ids is not None else due(s, tiers, now + timedelta(seconds=max(0, ahead_s)),
+                                                                 everything=everything, limit=limit)
     out: dict = {"due": len(ids), "polled": 0, "states": {}, "seen": 0, "closed": 0, "reopened": 0,
                  "new_postings": 0, "inserted": 0, "moved": 0, "tiers": {}, "seeded": seeded["added"],
                  "by_ats": {}, "out_of_time": False}
@@ -577,15 +584,18 @@ def _budget(job: str, default: int) -> int:
 
 
 def poll_hot() -> dict:
-    return poll(["hot"], budget_s=_budget("poll.hot", 2400))
+    b = _budget("poll.hot", 2400)
+    return poll(["hot"], budget_s=b, ahead_s=b)
 
 
 def poll_warm() -> dict:
-    return poll(["warm", "hot"], budget_s=_budget("poll.warm", 5400))
+    b = _budget("poll.warm", 5400)
+    return poll(["warm", "hot"], budget_s=b, ahead_s=b)
 
 
 def poll_cold() -> dict:
-    return poll(["cold"], budget_s=_budget("poll.cold", 7200))
+    b = _budget("poll.cold", 7200)
+    return poll(["cold"], budget_s=b, ahead_s=b)
 
 
 def recheck(board_ids: list[int], budget_s: int = 300) -> dict:

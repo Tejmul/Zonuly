@@ -334,7 +334,9 @@ def nightly_refresh() -> dict:
     budget = int((schedule.JOBS.get("poll.warm") or {}).get("budget_seconds", 5400))
     out = {"feeds": board_refresh()}
     left = int(budget - (time.time() - t0) - 60)
-    out["boards"] = poller.poll(["warm", "hot"], budget_s=left) if left > 120 else {"skipped": "no time left"}
+    # ahead: the boards that fall due before this job would end (poller.poll) — else each waits 48 h, not 24
+    out["boards"] = (poller.poll(["warm", "hot"], budget_s=left, ahead_s=budget) if left > 120
+                     else {"skipped": "no time left"})
     return out
 
 
