@@ -103,6 +103,45 @@ def test_the_schedule_is_learned_and_never_below_the_floor():
     assert health.expected_hours("new", "scrape", [NOW]) == health.DEFAULT_EXPECTED_H["scrape"]
 
 
+def test_a_board_polled_in_bursts_is_judged_by_the_gaps_between_bursts():
+    """2026-12-10: tick.boards polls 30 boards of one ATS within seconds, then none for hours. The median gap
+    between starts was ~0, so 3 quiet hours read red; the gap between bursts is the real rhythm."""
+    rs = []
+    for h in (40, 34, 30, 26, 20, 16, 12, 8, 4):                   # a burst of five boards every ~4–6 h
+        rs += [run(h + i / 3600) for i in range(5, 0, -1)]
+    v = health.judge("workable", "scrape", rs, NOW)
+    assert v["status"] == "green" and v["expected_every_h"] >= 4
+    assert health.judge("workable", "scrape", rs[:-5], NOW + timedelta(hours=20))["status"] == "red"
+
+
+def test_a_timetable_job_is_judged_by_its_timetable():
+    """today10 runs daily; ten runs by hand in one hour must not teach health it runs every few minutes."""
+    rs = [run(30 + i / 6) for i in range(10, 0, -1)] + [run(21)]
+    daily_job = {"every_h": 24, "enabled": True}
+    v = health.judge("today10", "export", rs, NOW, daily_job)
+    assert v["status"] == "green" and v["expected_every_h"] == 24
+    assert health.judge("today10", "export", rs, NOW + timedelta(hours=30), daily_job)["status"] == "red"
+
+
+def test_a_job_switched_off_in_the_timetable_is_grey():
+    v = health.judge("social.x", "discover", daily(3, new=5)[:1], NOW + timedelta(days=3), {"every_h": 12, "enabled": False})
+    assert v["status"] == "grey" and "switched off" in v["reasons"][0]
+
+
+def test_a_retired_step_is_grey_but_a_silent_timetable_job_stays_red():
+    rs = [run(100 + i) for i in range(10, 0, -1)]                  # every hour, then nothing for 4 days
+    v = health.judge("tick.funding_rss", "enrich", rs, NOW)
+    assert v["status"] == "grey" and "retired" in v["reasons"][0]
+    v = health.judge("funding.rss", "enrich", rs, NOW, {"every_h": 1, "enabled": True})
+    assert v["status"] == "red" and "no run for" in v["reasons"][0]
+
+
+def test_the_timetable_maps_jobs_to_their_run_sources():
+    t = health.timetable()
+    assert t["tick:free"]["every_h"] == 0.5 and t["snapshot.publish"]["every_h"] == 24
+    assert t["social.x"]["enabled"] is False
+
+
 # ------------------------------------------------------------------ against a database
 
 @pytest.fixture()

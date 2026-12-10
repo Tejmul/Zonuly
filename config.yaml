@@ -1120,6 +1120,12 @@ health:
   amber_min_avg: 5
   amber_error_rate: 0.20
   amber_min_runs: 3             # the error-rate rule needs this many finished runs in the window
+  # 2026-12-10 (his OK: "fix the false alarms"): a timetable job is judged by its timetable interval; anything else
+  # by the gap_quantile gap between its bursts of runs (starts within burst_minutes are one burst); a source no
+  # timetable job runs that has been silent retired_after_days is grey (retired), not red
+  burst_minutes: 10
+  gap_quantile: 0.9
+  retired_after_days: 3
   window_days: 7
   lookback_days: 14
   no_new_companies_hours: 24
