@@ -1165,6 +1165,11 @@ index_discover:
   crawls: 3               # the latest Common Crawl crawls read (cluster.idx + range reads; the CDX server 504s)
   verify_tries: 3         # a candidate board that never answers completely (or has no name) is dead after this
   workable_pages: 10      # per query, jobs.workable.com cross-employer search (undocumented: one at a time)
+  # 2026-12-10: Workable's widget API refuses bursts (1,170 HTTP 429 in one index.names run): its name probes go one
+  # at a time, this many seconds apart, on the likeliest slug; after rate_limit_trip 429s in a row the run skips it
+  paced_probes: {workable: 2.0}
+  paced_slugs: 1
+  rate_limit_trip: 5
 today10:
   count: 10
   days: 7                 # posted within; widened to widen_days when fewer than count qualify

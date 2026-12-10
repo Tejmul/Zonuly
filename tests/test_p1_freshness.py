@@ -258,3 +258,30 @@ def test_a_board_with_a_role_waiting_on_its_second_miss_is_read_in_full():
     seen.clear()
     asyncio.run(go(False))
     assert "if-none-match" not in seen
+
+
+def test_a_scheduled_poll_takes_the_boards_that_fall_due_while_it_runs(s, monkeypatch):
+    """2026-12-10: poll.warm starts at 01:00 IST; a board it read at 01:12 came due at 01:12 the next night — after
+    that run had started — so it waited 48 h (3,773 of 5,215 BambooHR boards overdue). Each timetable run now also
+    takes what falls due within its own budget; the overdue ones still go first."""
+    b = _board(s)
+    b.tier, b.next_poll_at = "warm", NOW + timedelta(minutes=12)
+    s.add(b)
+    s.commit()
+    assert poller.due(s, ["warm"], NOW) == []
+    assert poller.due(s, ["warm"], NOW + timedelta(seconds=5400)) == [b.id]
+
+    seen = {}
+    monkeypatch.setattr(poller, "poll", lambda tiers, **kw: seen.setdefault(tuple(tiers), kw))
+    poller.poll_hot()
+    poller.poll_warm()
+    poller.poll_cold()
+    for tiers in (("hot",), ("warm", "hot"), ("cold",)):
+        assert seen[tiers]["ahead_s"] == seen[tiers]["budget_s"] > 0
+
+    from jobhunter import tick
+
+    monkeypatch.setattr(tick, "board_refresh", lambda: {})
+    seen.clear()
+    tick.nightly_refresh()
+    assert seen[("warm", "hot")]["ahead_s"] >= seen[("warm", "hot")]["budget_s"]

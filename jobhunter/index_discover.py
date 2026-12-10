@@ -468,13 +468,14 @@ async def _probe_names(companies: list[tuple[int, str, str | None]], deadline: f
     from jobhunter.scrapers import discover
 
     out = {"probed": 0, "found": 0, "errors": 0}
+    pacer = discover.Pacer()      # 2026-12-10: Workable refuses bursts — its probes go one at a time
     async with make_client() as http:
         for i in range(0, len(companies), 12):
             if time.monotonic() > deadline:
                 out["out_of_time"] = True
                 break
             chunk = companies[i:i + 12]
-            res = await asyncio.gather(*(discover.find_ats_wide(http, n, w) for _, n, w in chunk))
+            res = await asyncio.gather(*(discover.find_ats_wide(http, n, w, pacer=pacer) for _, n, w in chunk))
             with get_session() as s:
                 for (cid, _, _), (hit, errors) in zip(chunk, res):
                     out["probed"] += 1
@@ -490,6 +491,7 @@ async def _probe_names(companies: list[tuple[int, str, str | None]], deadline: f
                     if b is not None:
                         out["found"] += 1
                 s.commit()
+    out["paced"] = pacer.report()
     return out
 
 

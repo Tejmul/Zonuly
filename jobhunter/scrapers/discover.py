@@ -22,11 +22,14 @@ from YC and other company feeds.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 
 import httpx
 
+from jobhunter import CONFIG
 from jobhunter.scrapers.base import gather_limited
 
 log = logging.getLogger(__name__)
@@ -83,7 +86,58 @@ def slug_candidates(name: str, website: str | None = None) -> list[str]:
 # What a probe found. MISS is definitive (the provider answered: no such board, or an
 # empty one); ERROR is not (timeout, 429, 5xx, a body that did not parse) and must not
 # be remembered as "no board" — it is retried on a later run.
-HIT, MISS, ERROR = "hit", "miss", "error"
+HIT, MISS, ERROR, SKIP = "hit", "miss", "error", "skip"
+
+_D = CONFIG.get("index_discover") or {}
+#: 2026-12-10: Workable's widget API answers one request at a time (a single probe: 200 / 404) but refuses bursts —
+#: 1,170 HTTP 429 of ~1,200 Workable probes in one index.names run, so 390 of 400 companies counted as errors and any
+#: company whose board is on Workable went unfound. Its probes go one at a time, `paced_probes[ats]` seconds apart,
+#: on its likeliest slug only; after `rate_limit_trip` refusals in a row the rest of the run skips it (not an error).
+PACED = {str(k): float(v) for k, v in (_D.get("paced_probes") or {"workable": 2.0}).items()}
+PACED_SLUGS = int(_D.get("paced_slugs", 1))
+RATE_LIMIT_TRIP = int(_D.get("rate_limit_trip", 5))
+
+
+class Pacer:
+    """One run's pace for the boards that refuse bursts (PACED): their probes go one at a time, gap seconds apart,
+    and after `trip` refusals (HTTP 429) in a row the rest of the run skips that board. Make one per run: its locks
+    belong to the run's event loop."""
+
+    def __init__(self, gaps: dict[str, float] | None = None, trip: int | None = None):
+        self.gaps = dict(PACED if gaps is None else gaps)
+        self.trip = RATE_LIMIT_TRIP if trip is None else trip
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._last: dict[str, float] = {}
+        self._in_a_row: dict[str, int] = {}
+        self.off: set[str] = set()
+        self.refused: dict[str, int] = {}
+        self.skipped: dict[str, int] = {}
+
+    async def probe(self, http: httpx.AsyncClient, ats: str, slug: str):
+        if ats not in self.gaps:
+            return await probe_status(http, ats, slug)
+        async with self._locks.setdefault(ats, asyncio.Lock()):
+            if ats in self.off:
+                self.skipped[ats] = self.skipped.get(ats, 0) + 1
+                return SKIP, None, None
+            wait = self._last.get(ats, 0.0) + self.gaps[ats] - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            r = await probe_status(http, ats, slug)
+            self._last[ats] = time.monotonic()
+            if r and r[0] == ERROR and r[2] == "HTTP 429":
+                self.refused[ats] = self.refused.get(ats, 0) + 1
+                self._in_a_row[ats] = self._in_a_row.get(ats, 0) + 1
+                if self._in_a_row[ats] >= self.trip:
+                    self.off.add(ats)
+                    log.warning("ats probe %s: %d refusals in a row — skipped for the rest of this run", ats,
+                                self._in_a_row[ats])
+            else:
+                self._in_a_row[ats] = 0
+            return r
+
+    def report(self) -> dict:
+        return {"refused": dict(self.refused), "skipped": dict(self.skipped), "off": sorted(self.off)}
 
 
 # ZONULY ▸ scraping · data ingestion ▸ scraping · data ingestion · ats discovery ▸ discover.probe_status(): (HIT|MISS|ERROR, (ats, slug, job_count) on a hit, the error on an ERROR).
@@ -158,12 +212,17 @@ async def find_ats(
 
 
 async def find_ats_wide(http: httpx.AsyncClient, name: str, website: str | None = None,
-                        *, extra_slugs: int = 3) -> tuple[tuple[str, str, int] | None, int]:
+                        *, extra_slugs: int = 3, pacer: Pacer | None = None) -> tuple[tuple[str, str, int] | None, int]:
     """P2.7: the three usual providers on every slug form, plus Workable, Gem and Rippling on the
-    likeliest `extra_slugs`; the BUSIEST board wins when several answer (a stale second board is common)."""
+    likeliest `extra_slugs`; the BUSIEST board wins when several answer (a stale second board is common).
+    With a pacer, a PACED board gets its likeliest PACED_SLUGS slugs, one probe at a time (Pacer)."""
     slugs = slug_candidates(name, website)
     calls = [probe_status(http, a, s) for a in PROBES for s in slugs]
-    calls += [probe_status(http, a, s) for a in EXTRA_PROBES for s in slugs[:extra_slugs]]
+    for a in EXTRA_PROBES:
+        if pacer is not None and a in pacer.gaps:
+            calls += [pacer.probe(http, a, s) for s in slugs[:PACED_SLUGS]]
+        else:
+            calls += [probe_status(http, a, s) for s in slugs[:extra_slugs]]
     results = await gather_limited(calls, limit=6)
     hits = [r[1] for r in results if r and r[0] == HIT]
     errors = sum(1 for r in results if not r or r[0] == ERROR)
