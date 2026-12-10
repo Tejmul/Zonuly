@@ -140,6 +140,33 @@ def slim_graph(con: sqlite3.Connection, existing: set[str]) -> dict:
     return out
 
 
+#: 2026-12-10 (his choice, when the 12-09 snapshot came to 236 MB of 235): the public copy carries only the people
+#: whose job at the company is likely current — the affiliation check's verified-current / likely-current — plus any
+#: person an email, event, proposal or CSV batch row points at, so no kept row loses its person. Unconfirmed and
+#: generic people, and quarantined ones, stay on his machine. contact is ~68 MB of the live file; this is ~43 % of it.
+CURRENT_PEOPLE = ("verified-current", "likely-current")
+_PEOPLE_REFERENCED_BY = ("email", "event", "email_proposal", "csv_batch_contact")
+
+
+def keep_current_people(con: sqlite3.Connection, existing: set[str]) -> dict:
+    """Leave out of the public copy every person not likely current at their company (see CURRENT_PEOPLE)."""
+    if "contact" not in existing:
+        return {}
+    cols = {r[1] for r in con.execute("pragma table_info(contact)")}
+    if "affiliation" not in cols:
+        return {}
+    held = [f"select contact_id from \"{t}\" where contact_id is not null" for t in _PEOPLE_REFERENCED_BY
+            if t in existing and "contact_id" in {r[1] for r in con.execute(f'pragma table_info("{t}")')}]
+    quarantined = "or coalesce(quarantined, 0) = 1" if "quarantined" in cols else ""
+    keep_ref = f"and id not in ({' union '.join(held)})" if held else ""
+    marks = ",".join("?" * len(CURRENT_PEOPLE))
+    before = con.execute("select count(*) from contact").fetchone()[0]
+    cur = con.execute(f"delete from contact where (coalesce(affiliation, '') not in ({marks}) {quarantined}) {keep_ref}",
+                      CURRENT_PEOPLE)
+    con.commit()
+    return {"people_before": before, "people_left_out": cur.rowcount, "people_kept": before - cur.rowcount}
+
+
 # ZONULY ▸ dedup · scoring · deployment · snapshot ▸ deployment · public snapshot ▸ make_demo_db.slim(): Make the snapshot fit the deployed disk without losing a row: merge the full-text
 def slim(con: sqlite3.Connection, existing: set[str]) -> dict:
     """Make the snapshot fit the deployed disk without losing a row: merge the full-text
@@ -224,6 +251,7 @@ def build(src: Path, out: Path) -> dict:
             cleared[table] = before
         con.commit()
         focused = slim_graph(con, existing)
+        people = keep_current_people(con, existing)
         masked = mask_addresses(con)
         slimmed = slim(con, existing)
         # VACUUM outside a transaction; without it the pages are freed but the file is not.
@@ -252,6 +280,7 @@ def build(src: Path, out: Path) -> dict:
         "mb": round(mb, 1),
         "slimmed": slimmed,
         "focused": focused,
+        "people": people,
         "was_mb": round(src.stat().st_size / 1_048_576, 1),
         "cleared": cleared,
         "kept": kept,
@@ -327,6 +356,9 @@ def main() -> None:
         print(f"  cleared {table:16} {n:>6} rows")
     for table, n in result["kept"].items():
         print(f"  kept    {table:16} {n:>6} rows")
+    if result.get("people"):
+        p = result["people"]
+        print(f"  people  {p['people_kept']} kept of {p['people_before']} (likely current only; {p['people_left_out']} left out)")
     for column, n in result["masked"].items():
         print(f"  masked  {column:28} {n:>6} rows")
 
