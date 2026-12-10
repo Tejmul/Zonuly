@@ -15,8 +15,11 @@ Per source (thresholds in config.yaml `health:`):
     green   otherwise.
     grey    no run in lookback_days (retired or switched off): listed, never alarming.
 
-"Its schedule" is learned: the median gap between its last starts (≥ 3 runs), unless
-`health.expected_hours.<source>` says otherwise; with fewer runs, the default for its kind.
+"Its schedule" (2026-12-10): `health.expected_hours.<source>` if set; else its job's interval in the launchd
+timetable (config.yaml schedule.jobs); else learned — the gap_quantile gap between its bursts of starts
+(runs within burst_minutes are one burst: the board rotation polls one ATS in a burst, then not for hours);
+with fewer than 3 bursts, the default for its kind. A timetable job switched off is grey; a source no timetable
+job runs that has been silent retired_after_days was retired (a step removed or renamed) — grey, not red.
 A rolling 24 h stands in for "today", so the morning never looks like a collapse.
 
 Pipeline checks: no new company admitted in no_new_companies_hours → red; today's CSV not written →
@@ -55,6 +58,14 @@ APPLY_LIST = bool(_H.get("apply_list", True))
 DEFAULT_EXPECTED_H = {"scrape": 24, "discover": 6, "enrich": 1, "score": 1, "export": 24, "tick": 0.5,
                       "audit": 1, "backup": 24, **(_H.get("default_expected_hours") or {})}
 EXPECTED_H: dict = dict(_H.get("expected_hours") or {})
+#: 2026-12-10: starts closer than this are one burst (tick.boards polls 30 boards of one ATS within seconds, then
+#: none for hours) — the learned schedule is the gap between bursts, not between boards
+BURST_MINUTES = float(_H.get("burst_minutes", 10))
+#: the learned schedule is this quantile of the gaps between bursts: a rotating source's long gaps are normal
+GAP_QUANTILE = float(_H.get("gap_quantile", 0.9))
+#: a source that is no job in the timetable and has not run for this long was retired (its step removed or
+#: renamed): grey, not red. A timetable job never retires this way — it must run while it is enabled.
+RETIRED_AFTER_DAYS = float(_H.get("retired_after_days", 3))
 
 ORDER = {"red": 0, "amber": 1, "green": 2, "grey": 3}
 
@@ -75,22 +86,48 @@ def _fmt_h(h: float) -> str:
 
 # ------------------------------------------------------------------ one source
 
-def expected_hours(source: str, kind: str, starts: list[datetime]) -> float:
-    """How often this source runs: config override, else the median gap of its last starts
-    (needs ≥ 3), else its kind's default. Never under min_interval_minutes."""
+def timetable() -> dict[str, dict]:
+    """scrape_run source -> {"every_h", "enabled"} for every job in config.yaml `schedule.jobs` (launchd's timetable).
+    A job's own interval beats a learned one: today10 runs daily even when it was run by hand ten times yesterday."""
+    from jobhunter import schedule
+
+    out = {}
+    for name, spec in schedule.JOBS.items():
+        every = schedule.interval_seconds(name, spec)
+        out[schedule.RUN_SOURCE.get(name, name)] = {"every_h": every / 3600 if every else None,
+                                                    "enabled": bool(spec.get("enabled", True))}
+    return out
+
+
+def _bursts(starts: list[datetime]) -> list[datetime]:
+    """Starts with every run less than BURST_MINUTES after the one before folded into one (its last start)."""
+    out: list[datetime] = []
+    for t in sorted(starts):
+        if out and _hours(t - out[-1]) * 60 < BURST_MINUTES:
+            out[-1] = t
+        else:
+            out.append(t)
+    return out
+
+
+def expected_hours(source: str, kind: str, starts: list[datetime], every_h: float | None = None) -> float:
+    """How often this source runs: config override, else its timetable interval (every_h), else the GAP_QUANTILE
+    gap between its bursts of starts (needs ≥ 3 bursts), else its kind's default. Never under min_interval_minutes."""
     if source in EXPECTED_H:
         return max(MIN_INTERVAL_H, float(EXPECTED_H[source]))
-    starts = sorted(starts)[-11:]
-    if len(starts) >= 3:
-        gaps = [_hours(b - a) for a, b in zip(starts, starts[1:]) if b > a]
-        if gaps:
-            return max(MIN_INTERVAL_H, median(gaps))
+    if every_h:
+        return max(MIN_INTERVAL_H, float(every_h))
+    bursts = _bursts(starts)
+    if len(bursts) >= 3:
+        gaps = sorted(_hours(b - a) for a, b in zip(bursts, bursts[1:]))
+        return max(MIN_INTERVAL_H, gaps[min(len(gaps) - 1, int(GAP_QUANTILE * len(gaps)))])
     return max(MIN_INTERVAL_H, float(DEFAULT_EXPECTED_H.get(kind, 24)))
 
 
-def judge(source: str, kind: str, runs: list, now: datetime) -> dict:
+def judge(source: str, kind: str, runs: list, now: datetime, job: dict | None = None) -> dict:
     """Verdict for one source from its runs (any objects with started_at, finished_at, status,
-    new_items, error_sample), oldest first. Pure."""
+    new_items, error_sample), oldest first, and its timetable entry (timetable()[source], None when it is no
+    launchd job). Pure."""
     reasons: list[str] = []
     fixes: list[str] = []
     status = "green"
@@ -100,6 +137,13 @@ def judge(source: str, kind: str, runs: list, now: datetime) -> dict:
     if now - last.started_at > timedelta(days=LOOKBACK_DAYS):
         return {"source": source, "kind": kind, "status": "grey",
                 "reasons": [f"no run in {LOOKBACK_DAYS} days (retired or switched off)"], "fix": None}
+    if job is not None and not job["enabled"]:
+        return {"source": source, "kind": kind, "status": "grey", "last_started_at": last.started_at,
+                "reasons": ["switched off in the timetable (config.yaml schedule.jobs)"], "fix": None}
+    if job is None and now - last.started_at > timedelta(days=RETIRED_AFTER_DAYS):
+        return {"source": source, "kind": kind, "status": "grey", "last_started_at": last.started_at,
+                "reasons": [f"no run for {_fmt_h(_hours(now - last.started_at))}: retired or switched off "
+                            "(no timetable job runs it)"], "fix": None}
 
     def effective(r) -> str:
         if r.status == "running" and now - r.started_at > timedelta(hours=RUNNING_STALE_H):
@@ -116,7 +160,7 @@ def judge(source: str, kind: str, runs: list, now: datetime) -> dict:
         fixes.append(f"Open its runs (/api/runs?source={source}) and the log lines tagged with the run number; "
                      "fix the cause, then let it run once.")
     # red: not run within stale_factor × schedule
-    exp_h = expected_hours(source, kind, [r.started_at for r in runs])
+    exp_h = expected_hours(source, kind, [r.started_at for r in runs], (job or {}).get("every_h"))
     silent_h = _hours(now - last.started_at)
     if silent_h > STALE_FACTOR * exp_h and effective(last) != "running":
         status = "red"
@@ -163,9 +207,10 @@ def source_health(session, now: datetime | None = None) -> list[dict]:
     week = now - timedelta(days=WINDOW_DAYS)
     stats = metrics.run_stats(session, week)
     unique = metrics.unique_companies_by_source(session, week)
+    jobs = timetable()
     out = []
     for src, rs in by.items():
-        v = judge(src, rs[-1].kind, rs, now)
+        v = judge(src, rs[-1].kind, rs, now, jobs.get(src))
         st = stats.get(src) or {}
         v.update({"runs_7d": st.get("runs", 0), "errors_7d": st.get("errors", 0),
                   "new_items_7d": st.get("new_items", 0), "avg_duration_s": st.get("avg_duration_s"),

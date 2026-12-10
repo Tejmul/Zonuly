@@ -466,8 +466,10 @@ def run(*, notify: bool = True, probe_tools: bool = True) -> dict:
 
     with runs.track_run("audit", kind="audit") as rec:
         report = _run(notify=notify, probe_tools=probe_tools)
-        rec.add(errors=len(report.get("alerts") or []))
-        rec.note(status=report.get("status"), health=(report.get("health") or {}).get("overall"))
+        # 2026-12-10: the alerts are what the audit reports, not its own errors — counting them made it "failed" every
+        # hour health was red, a second alarm for the same thing. It fails only when it crashes.
+        rec.note(status=report.get("status"), alerts=len(report.get("alerts") or []),
+                 health=(report.get("health") or {}).get("overall"))
     return report
 
 
