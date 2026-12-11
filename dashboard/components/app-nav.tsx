@@ -69,6 +69,14 @@ const MORE: NavLink[] = [
 ];
 
 const LINKS: NavLink[] = [...PRIMARY, ...MORE];
+
+// 2026-12-12 (his ask: "why are you even segregating it? … It should be the same thing"): a user's menu is one list,
+// no "Main menu" / "More", in his order. The admin's menu above stays as it is ("Do not make any changes in the
+// admin's order").
+const USER_ORDER = [
+  "/dashboard", "/companies", "/apply", "/opportunities", "/upskill", "/lists/india-star", "/atlas", "/graph", "/leads",
+  "/communities", "/report", "/docs",
+];
 const PRIMARY_HREFS = new Set(PRIMARY.map((l) => l.href));
 
 /* How many drafts wait for the user (2026-10-16: "I don't see any notification").
@@ -123,9 +131,14 @@ function useLinks() {
       || (l.href === "/companies" && path.startsWith("/companies"))
       || (l.also ?? []).some((a) => path === a || path.startsWith(a + "/")),
   }));
+  if (!isAdmin) {
+    const byHref = new Map(links.map((l) => [l.href, l]));
+    const flat = USER_ORDER.map((h) => byHref.get(h)).filter((l): l is (typeof links)[number] => Boolean(l));
+    return { primary: flat, more: [] as typeof links, inMore: false, flat: true };
+  }
   const primary = links.filter((l) => l.primary);
   const more = links.filter((l) => !l.primary);
-  return { primary, more, inMore: more.some((l) => l.active) || path.startsWith("/settings") };
+  return { primary, more, inMore: more.some((l) => l.active) || path.startsWith("/settings"), flat: false };
 }
 
 /** "More" opens by itself on arriving at one of its own pages; otherwise it stays as the
@@ -182,7 +195,7 @@ function RowLink({ l, review }: { l: ShownLink; review: ReviewCount | null }) {
    whole; black and white only — the active item is a grey pill with ink text. */
 
 export function Sidebar() {
-  const { primary, more, inMore } = useLinks();
+  const { primary, more, inMore, flat } = useLinks();
   const [moreOpen, toggleMore] = useMoreOpen(inMore);
   const review = useReviewCount();
   const onSettings = usePathname().startsWith("/settings");
@@ -200,8 +213,9 @@ export function Sidebar() {
     <aside className="sticky top-0 hidden h-dvh w-[236px] shrink-0 flex-col gap-6 overflow-y-auto border-r border-line bg-surface px-3.5 py-5 lg:flex">
       <Logo size={18} className="px-1.5 text-[15px]" />
       <nav aria-label="Sections" className="flex flex-col gap-0.5">
-        <div className="marginal px-2.5 pb-2">Main menu</div>
+        {flat ? null : <div className="marginal px-2.5 pb-2">Main menu</div>}
         {primary.map((l) => <SideLink key={l.href} l={l} review={review} />)}
+        {flat ? null : <>
         <button
           type="button"
           onClick={toggleMore}
@@ -227,6 +241,7 @@ export function Sidebar() {
           Settings
         </Link>}
         </div>
+        </>}
       </nav>
 
       {!publicInstance ? (
@@ -252,7 +267,7 @@ export function Sidebar() {
 }
 
 export function AppNav() {
-  const { primary, more, inMore } = useLinks();
+  const { primary, more, inMore, flat } = useLinks();
   const [moreOpen, toggleMore] = useMoreOpen(inMore);
   const review = useReviewCount();
   const { open, toggle } = useSidebar();
@@ -298,7 +313,7 @@ export function AppNav() {
           className={`scrollbar-none -mx-4 flex items-center gap-1 overflow-x-auto px-4 pb-2 ${open ? "lg:hidden" : ""}`}
         >
           {primary.map((l) => <RowLink key={l.href} l={l} review={review} />)}
-          <button
+          {flat ? null : <button
             type="button"
             onClick={toggleMore}
             aria-expanded={moreOpen}
@@ -309,9 +324,9 @@ export function AppNav() {
             {!moreOpen && review && review.waiting > 0 ? (
               <span className="tnum ml-1 rounded-full bg-ink px-1.5 text-[11px] font-semibold text-on-ink">{review.waiting}</span>
             ) : null}
-          </button>
+          </button>}
         </nav>
-        {moreOpen ? (
+        {moreOpen && !flat ? (
           <nav
             id="row-more"
             aria-label="More sections"
