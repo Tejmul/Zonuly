@@ -398,11 +398,17 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
         except StoreError as e:
             log.warning("reports: profile not read: %s", e)
     st = get_store()
-    files = [{"id": st.put_image(data, mime, request=request), "mime": mime} for data, mime in images]
     rec = {"email": user["email"], "name": (profile or {}).get("name") or name, "kind": kind, "message": message,
-           "page": page, "status": "new", "files": files, "created_at": _now(),
+           "page": page, "status": "new", "files": [], "created_at": _now(),
            "user_agent": (user_agent or "")[:200] or None}
-    rec["id"] = st.insert(rec, request=request)
+    try:
+        rec["files"] = [{"id": st.put_image(data, mime, request=request), "mime": mime} for data, mime in images]
+        rec["id"] = st.insert(rec, request=request)
+    except StoreError as e:
+        # 2026-12-12: the Data Store table was not there yet and a user saw Catalyst's error. A report is never lost:
+        # it goes to the admins by email with its screenshots, and the user is thanked as usual.
+        log.warning("reports: not stored (%s); sent to the admins by email instead", e)
+        return _by_email(rec, images, request)
     sent = []
     for to in sorted(admins()):
         try:
@@ -416,8 +422,36 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
             st.update(rec, request=request)
         except StoreError as e:
             log.warning("reports: admin_mailed not recorded: %s", e)
-    log.info("reports: #%s %s from %s, %d screenshot(s)", rec["id"], kind, user["email"], len(files))
+    log.info("reports: #%s %s from %s, %d screenshot(s)", rec["id"], kind, user["email"], len(rec["files"]))
     return for_user(rec)
+
+
+def _by_email(rec: dict, images: list[tuple[bytes, str]], request) -> dict:
+    """The store could not keep the report: the admins get all of it by email, screenshots attached. Raises StoreError
+    only when no admin could be mailed either (the route then says, plainly, to try again)."""
+    kind = KINDS.get(rec.get("kind") or "", "Report")
+    who = f"{rec['name']} <{rec['email']}>" if rec.get("name") else rec["email"]
+    first_line = (rec.get("message") or "").split("\n")[0][:60]
+    why = ("Not saved to the Data Store (is the ZonulyReports table there?), so it came by email and is not on the "
+           "Reports page.")
+    subject = f"[ZoNuLy] {kind} (by email, not saved): {first_line}"
+    text = (f"{why}\n\n{kind} from {who}\nPage: {rec.get('page') or '—'}\nScreenshots attached: {len(images)}\n\n"
+            f"{rec.get('message')}\n")
+    body = _page(f"<p><b>{html.escape(why)}</b></p><p>{html.escape(kind)} from {html.escape(who)}<br>Page: "
+                 f"{html.escape(rec.get('page') or '—')}<br>Screenshots attached: {len(images)}</p>"
+                 + _quote(rec.get("message") or ""))
+    attachments = [(data, mime, f"screenshot-{i + 1}.{_EXT[mime]}") for i, (data, mime) in enumerate(images)]
+    sent = 0
+    for to in sorted(admins()):
+        try:
+            _send(to, (subject, text, body), request, reply_to=rec["email"], attachments=attachments)
+            sent += 1
+        except Exception as e:  # noqa: BLE001
+            log.warning("reports: fallback mail to %s failed: %s", to, e)
+    if not sent:
+        raise StoreError("the report could be neither stored nor mailed")
+    log.info("reports: %s from %s sent by email (not stored), %d screenshot(s)", rec["kind"], rec["email"], len(images))
+    return for_user({**rec, "id": "", "files": images}) | {"id": None, "saved": False}
 
 
 def mine(user: dict, request=None) -> list[dict]:

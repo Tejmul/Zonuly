@@ -26,6 +26,7 @@ export type Report = {
   resolved_at: string | null;
   note: string | null;
   images: number;
+  saved?: boolean;   // false: it reached the team by email but is not on the Reports page / Profile list
 };
 
 export type AdminReport = Report & {

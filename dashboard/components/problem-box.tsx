@@ -76,6 +76,7 @@ export function ReportForm({ active, page, roomy = false, onDone }: {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [sent, setSent] = useState(false);
+  const [listed, setListed] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const { data: profile } = useApi<Profile>(active && signedIn ? "/api/auth/profile" : null);
@@ -130,7 +131,8 @@ export function ReportForm({ active, page, roomy = false, onDone }: {
     }
     setBusy(true);
     try {
-      await sendReport({ kind, message: message.trim(), images, page: page(), ...(needsName ? { name: name.trim() } : {}) });
+      const out = await sendReport({ kind, message: message.trim(), images, page: page(), ...(needsName ? { name: name.trim() } : {}) });
+      setListed(out.saved !== false);
       setSent(true);
       setExpired(false);
       setMessage("");
@@ -154,8 +156,9 @@ export function ReportForm({ active, page, roomy = false, onDone }: {
         <div className="flex items-center gap-2 font-medium text-ink">
           <Check size={15} /> Thanks, we&rsquo;ve got it.
         </div>
-        <p>We&rsquo;ll look at it soon and email you when it&rsquo;s resolved. You can follow it on your{" "}
-          <Link href="/profile" className="underline underline-offset-2" onClick={onDone}>Profile</Link>.
+        <p>We&rsquo;ll look at it soon and email you when it&rsquo;s resolved.
+          {listed ? <> You can follow it on your{" "}
+            <Link href="/profile" className="underline underline-offset-2" onClick={onDone}>Profile</Link>.</> : null}
         </p>
         <Button size="sm" variant="quiet" onClick={() => setSent(false)}>Report something else</Button>
       </div>
