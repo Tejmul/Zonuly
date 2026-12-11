@@ -236,3 +236,32 @@ def test_a_profile_picture_is_stored_and_shown_only_to_its_owner():
     assert _client(None).put("/api/auth/avatar", json={"image": PNG}).status_code == 401
     bad = ann.put("/api/auth/avatar", json={"image": base64.b64encode(b"<svg onload=x>").decode()})
     assert bad.status_code == 422
+
+
+def test_without_the_table_a_report_still_reaches_the_admin_by_email_with_its_screenshots(monkeypatch, _clean):
+    class NoTable(reports.SqliteReports):
+        def insert(self, rec, request=None):
+            raise store.StoreError("Data Store POST /table/ZonulyReports/row -> HTTP 404: No such resource")
+
+    st = reports.get_store()
+    reports.set_store(NoTable(st.path, st.files))
+    r = _report(_client("ann@example.com"))
+    assert r.status_code == 201 and r.json()["saved"] is False and r.json()["status_text"] == "Received"
+    to, subject, text, kw = _clean[0]
+    assert to == ADMIN and "(by email, not saved)" in subject and "ZonulyReports table" in text
+    assert kw["attachments"][0][1] == "image/png" and kw["attachments"][0][2] == "screenshot-1.png"
+    assert kw["reply_to"] == "ann@example.com"
+
+
+def test_a_user_never_sees_the_stores_own_error(monkeypatch):
+    class Down(reports.SqliteReports):
+        def insert(self, rec, request=None):
+            raise store.StoreError("Data Store POST /table/ZonulyReports/row -> HTTP 404: INVALID_ID")
+
+    st = reports.get_store()
+    reports.set_store(Down(st.path, st.files))
+    monkeypatch.setattr(reports, "_send", lambda *a, **kw: (_ for _ in ()).throw(OSError("smtp down")))
+    r = _report(_client("ann@example.com"))
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Sorry, we couldn't send your report just now. Please try again in a minute."
+    assert "Data Store" not in r.text and "404" not in r.text

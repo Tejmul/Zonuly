@@ -11,12 +11,15 @@ Every answer is per person: never cached (snapshot_cache skips /api/reports; Cac
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from jobhunter.accounts import reports
 from jobhunter.accounts.store import StoreError
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 #: 3 screenshots of at most 1.5 MB, base64, plus the text
@@ -39,7 +42,9 @@ def _admin(request: Request) -> dict:
 
 
 def _unavailable(e: Exception):
-    return HTTPException(503, f"Reports can't be reached right now, please try again in a minute. ({str(e)[:160]})")
+    # the cause goes to the log, never to the user (2026-12-12: a user was shown Catalyst's raw 404)
+    log.warning("reports unavailable: %s", e)
+    return HTTPException(503, "Sorry, we couldn't send your report just now. Please try again in a minute.")
 
 
 @router.post("")

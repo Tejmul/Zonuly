@@ -155,7 +155,8 @@ def _catalyst(to: str, code: str, request) -> None:
         raise MailError(str(e)) from e
 
 
-def send_message(to: str, subject: str, text: str, html: str, request=None, *, reply_to: str | None = None) -> str:
+def send_message(to: str, subject: str, text: str, html: str, request=None, *, reply_to: str | None = None,
+                 attachments: list[tuple[bytes, str, str]] | None = None) -> str:
     """Any other mail from the same address (2026-12-12: problem reports — the new-report note to the admin, the
     "resolved" note to the user). The same routes as a sign-in code; returns the route taken. Raises MailError."""
     how = mode(request)
@@ -168,6 +169,9 @@ def send_message(to: str, subject: str, text: str, html: str, request=None, *, r
             msg["Reply-To"] = reply_to
         msg.set_content(text)
         msg.add_alternative(html, subtype="html")
+        for data, mime, filename in attachments or []:          # (bytes, "image/png", "screenshot-1.png")
+            main, _, sub = mime.partition("/")
+            msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=filename)
         _smtp_send(msg, secret("ZONULY_SMTP_HOST"), int(secret("ZONULY_SMTP_PORT") or 465),
                    secret("ZONULY_SMTP_USER") or sender(), secret("ZONULY_SMTP_PASSWORD"))
     elif how == "catalyst":
@@ -175,6 +179,7 @@ def send_message(to: str, subject: str, text: str, html: str, request=None, *, r
 
         fields = [("from_email", (None, sender())), ("to_email", (None, to)), ("subject", (None, subject)),
                   ("content", (None, html)), ("html_mode", (None, "true")), ("display_name", (None, "ZoNuLy"))]
+        fields += [("attachments", (filename, data, mime)) for data, mime, filename in attachments or []]
         try:
             CatalystStore()._call(request, "POST", "/email/send", files=fields)
         except StoreError as e:
