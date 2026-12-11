@@ -114,6 +114,11 @@ def _smtp(to: str, code: str) -> None:
     msg["Subject"] = _subject(code)
     msg.set_content(_text(code))
     msg.add_alternative(_html(code), subtype="html")
+    _smtp_send(msg, host, port, user, password)
+
+
+def _smtp_send(msg: EmailMessage, host: str, port: int, user: str, password: str) -> None:
+    """Hand one message to the SMTP server (SSL on 465, else STARTTLS). Raises MailError."""
     try:
         if port == 465:
             with smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=20) as s:
@@ -148,6 +153,37 @@ def _catalyst(to: str, code: str, request) -> None:
         raise MailError(f"Catalyst Mail refused: {e}") from e
     except httpx.HTTPError as e:  # pragma: no cover - wrapped above
         raise MailError(str(e)) from e
+
+
+def send_message(to: str, subject: str, text: str, html: str, request=None, *, reply_to: str | None = None) -> str:
+    """Any other mail from the same address (2026-12-12: problem reports — the new-report note to the admin, the
+    "resolved" note to the user). The same routes as a sign-in code; returns the route taken. Raises MailError."""
+    how = mode(request)
+    if how == "smtp":
+        msg = EmailMessage()
+        msg["From"] = f"ZoNuLy <{sender()}>"
+        msg["To"] = to
+        msg["Subject"] = subject
+        if reply_to:
+            msg["Reply-To"] = reply_to
+        msg.set_content(text)
+        msg.add_alternative(html, subtype="html")
+        _smtp_send(msg, secret("ZONULY_SMTP_HOST"), int(secret("ZONULY_SMTP_PORT") or 465),
+                   secret("ZONULY_SMTP_USER") or sender(), secret("ZONULY_SMTP_PASSWORD"))
+    elif how == "catalyst":
+        from jobhunter.accounts.store import CatalystStore, StoreError
+
+        fields = [("from_email", (None, sender())), ("to_email", (None, to)), ("subject", (None, subject)),
+                  ("content", (None, html)), ("html_mode", (None, "true")), ("display_name", (None, "ZoNuLy"))]
+        try:
+            CatalystStore()._call(request, "POST", "/email/send", files=fields)
+        except StoreError as e:
+            raise MailError(f"Catalyst Mail refused: {e}") from e
+    elif how == "dev":
+        log.warning("accounts: no mail configured — would send %r to %s (local only)", subject, to)
+    else:
+        raise MailError("No way to send mail is configured on this instance.")
+    return how
 
 
 # ZONULY ▸ email sending · sign-in · auth ▸ api · sign-in · accounts ▸ mail.send_code(): Send it; return the route taken. Raises MailError when it cannot go.

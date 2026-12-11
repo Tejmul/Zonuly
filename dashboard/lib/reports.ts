@@ -1,0 +1,80 @@
+"use client";
+
+/*  The problem box (2026-12-12): a signed-in user reports a problem with screenshots; the team works it on
+ *  /admin/reports and the user is emailed when it is resolved. API: jobhunter/accounts/report_routes.py. */
+
+import { API_BASE, api } from "@/lib/api";
+
+export type ReportKind = "problem" | "suggestion" | "other";
+export type ReportStatus = "new" | "working" | "resolved";
+
+export const KINDS: { value: ReportKind; label: string; placeholder: string }[] = [
+  { value: "problem", label: "Problem", placeholder: "What went wrong? What did you expect to happen?" },
+  { value: "suggestion", label: "Suggestion", placeholder: "What would make ZoNuLy better for you?" },
+  { value: "other", label: "Other", placeholder: "What's on your mind?" },
+];
+
+export type Report = {
+  id: string;
+  kind: ReportKind;
+  kind_label: string;
+  message: string;
+  page: string | null;
+  status: ReportStatus;
+  status_text: string;
+  created_at: string | null;
+  resolved_at: string | null;
+  note: string | null;
+  images: number;
+};
+
+export type AdminReport = Report & {
+  email: string;
+  name: string | null;
+  user_agent: string | null;
+  working_at: string | null;
+  emailed_at: string | null;
+  mail_error: string | null;
+  admin_mailed: boolean | null;
+};
+
+export type Profile = { email: string; name: string | null; provider: string | null; created_at: string | null };
+
+export const MAX_IMAGES = 3;
+
+export function imageUrl(id: string, n: number) {
+  return `${API_BASE}/api/reports/${id}/images/${n}`;
+}
+
+export function sendReport(body: { kind: ReportKind; message: string; page: string; images: string[]; name?: string }) {
+  return api.post<Report>("/api/reports", body);
+}
+
+export function setStatus(id: string, status: ReportStatus, note?: string) {
+  return api.post<AdminReport>(`/api/reports/admin/${id}/status`, { status, note });
+}
+
+export function saveName(name: string) {
+  return api.patch<Profile>("/api/auth/profile", { name });
+}
+
+/** A screenshot made small enough to send: at most 1600 px on its longest side, JPEG. A phone or retina
+ *  screenshot of several MB becomes ~100–400 KB; the server refuses anything over 1.5 MB. */
+export async function shrink(file: Blob): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new Error("That file isn't an image.");
+  const bitmap = await createImageBitmap(file);
+  for (const [edge, quality] of [[1600, 0.85], [1280, 0.7], [1000, 0.6]] as const) {
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) break;
+    ctx.fillStyle = "#fff";                       // a transparent PNG would turn black as a JPEG
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", quality);
+    if (url.length * 0.75 < 1_400_000) return url;
+  }
+  throw new Error("That image is too large even after shrinking it.");
+}

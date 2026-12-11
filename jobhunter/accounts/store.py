@@ -77,6 +77,16 @@ def _public_user(row: dict) -> dict:
     }
 
 
+def _profile(row: dict) -> dict:
+    """An account as its own profile page shows it (2026-12-12): no ids, no Google subject."""
+    return {
+        "email": row["email"],
+        "name": row.get("name") or None,
+        "provider": row.get("provider") or None,
+        "created_at": row.get("created_at") or row.get("CREATEDTIME") or None,
+    }
+
+
 # ------------------------------------------------------------------- SQLite
 
 # ZONULY ▸ sign-in · auth ▸ api · sign-in · accounts ▸ class store.SqliteStore
@@ -130,6 +140,18 @@ class SqliteStore:
             row = con.execute("select * from users where email = ?", (email,)).fetchone()
         return _public_user(dict(row))
 
+    def get_user(self, email: str, request=None) -> dict | None:
+        """The profile of one account (2026-12-12): email, name, sign-in method, member since; None if absent."""
+        with self._connect() as con:
+            row = con.execute("select * from users where email = ?", (email,)).fetchone()
+        return _profile(dict(row)) if row else None
+
+    def set_name(self, email: str, name: str, request=None) -> dict | None:
+        """Set the account's name (the profile page, or the problem box asking once)."""
+        with self._lock, self._connect() as con:
+            con.execute("update users set name = ? where email = ?", (name, email))
+        return self.get_user(email)
+
     # ZONULY ▸ sign-in · auth ▸ api · sign-in · accounts ▸ store.SqliteStore.count(): Return the number of user accounts in the local SQLite store.
     def count(self, request=None) -> int:
         """Return the number of user accounts in the local SQLite store."""
@@ -163,7 +185,7 @@ class CatalystStore:
     # admin scope. Any request that reached us through the Catalyst gateway carries them.
     # ZONULY ▸ sign-in · auth · deployment · snapshot ▸ api · sign-in · accounts ▸ store.CatalystStore._call(): Make one Catalyst Data Store HTTP call using the admin credential on the incoming request.
     def _call(self, request, method: str, path: str, *, accept: str = "application/vnd.catalyst.v2+json",
-              **kwargs) -> dict:
+              raw: bool = False, **kwargs):
         """Make one Catalyst Data Store HTTP call using the admin credential on the incoming request.
 
         Network call; raises StoreError when no credential, unreachable, HTTP error or non-JSON reply.
@@ -197,6 +219,8 @@ class CatalystStore:
             raise StoreError(f"Data Store unreachable: {e}") from e
         if r.status_code >= 400:
             raise StoreError(f"Data Store {method} {path} -> HTTP {r.status_code}: {r.text[:300]}")
+        if raw:                     # a file download (2026-12-12, problem reports): the bytes, not JSON
+            return r
         try:
             return r.json()
         except ValueError as e:
@@ -237,6 +261,19 @@ class CatalystStore:
         self._call(request, "PATCH", f"/table/{TABLE}/row", json=[patch])
         return _public_user({**row, **patch})
 
+    def get_user(self, email: str, request=None) -> dict | None:
+        """The profile of one account (2026-12-12), from ZonulyUsers; None if absent."""
+        row = self._find(request, email)
+        return _profile(row) if row else None
+
+    def set_name(self, email: str, name: str, request=None) -> dict | None:
+        """Set the account's name in ZonulyUsers."""
+        row = self._find(request, email)
+        if row is None:
+            return None
+        self._call(request, "PATCH", f"/table/{TABLE}/row", json=[{"ROWID": row["ROWID"], "name": name}])
+        return _profile({**row, "name": name})
+
     # ZONULY ▸ sign-in · auth · deployment · snapshot ▸ api · sign-in · accounts ▸ store.CatalystStore.count(): Return the number of user rows in the Catalyst Data Store table (ZCQL COUNT query).
     def count(self, request=None) -> int:
         """Return the number of user rows in the Catalyst Data Store table (ZCQL COUNT query)."""
@@ -265,6 +302,14 @@ class AccountStore(Protocol):
     def upsert_login(self, email: str, *, provider: str, name: str | None = None,
                      google_sub: str | None = None, request=None) -> dict:
         """Record a sign-in for this email and return the public user dict (interface method)."""
+        ...
+
+    def get_user(self, email: str, request=None) -> dict | None:
+        """The account's profile, or None (interface method)."""
+        ...
+
+    def set_name(self, email: str, name: str, request=None) -> dict | None:
+        """Set the account's name and return its profile (interface method)."""
         ...
 
     # ZONULY ▸ sign-in · auth ▸ api · sign-in · accounts ▸ store.AccountStore.count(): Return how many accounts the store holds (interface method).

@@ -54,6 +54,7 @@ jobs:
           ZONULY_SMTP_PORT: ${{ secrets.ZONULY_SMTP_PORT }}
           ZONULY_SMTP_USER: ${{ secrets.ZONULY_SMTP_USER }}
           ZONULY_SMTP_PASSWORD: ${{ secrets.ZONULY_SMTP_PASSWORD }}
+          ZONULY_ADMIN_EMAILS: ${{ secrets.ZONULY_ADMIN_EMAILS }}
       - name: Deploy to Catalyst Development
         working-directory: deploy/catalyst
         env:

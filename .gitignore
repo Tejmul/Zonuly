@@ -72,3 +72,5 @@ data/reports/
 data/public/
 # 2026-12-02: scripts/remote_intl_hunt.py output (public postings; regenerated on demand)
 data/remote_intl/
+# the admin Reports page of the problem box (2026-12-12) is code, not a generated report
+!dashboard/app/(app)/admin/reports/
