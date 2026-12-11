@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -50,7 +49,10 @@ _KEEP_PUSHES = 12
 
 
 def key() -> str:
-    return os.environ.get("INDEXNOW_KEY", "").strip()
+    """INDEXNOW_KEY from the environment or .env (jobhunter.secret folds .env in; os.environ alone misses it)."""
+    from jobhunter import secret
+
+    return secret("INDEXNOW_KEY")
 
 
 def key_location(k: str | None = None) -> str:
