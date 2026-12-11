@@ -5,7 +5,11 @@
  *  waits on a sleeping backend more than once per page per half hour.
  */
 
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://zonuly.tejmul.in").replace(/\/+$/, "");
+/* The one public address. A *.vercel.app value (a preview or a mis-set variable) is never used: canonical tags and
+   the sitemaps must always name the real domain. */
+const PRODUCTION_URL = "https://zonuly.tejmul.in";
+const envUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/+$/, "");
+export const SITE_URL = envUrl && !/\.vercel\.app$/i.test(envUrl) ? envUrl : PRODUCTION_URL;
 
 const API_ORIGIN = (
   process.env.ZONULY_API_ORIGIN ??
@@ -63,4 +67,8 @@ export function publicListing(cat: string | null, page = 1, q?: string, per = 50
 }
 
 export const publicSitemap = () =>
-  get<{ jobs: { slug: string; lastmod: string | null }[]; categories: string[] }>("/api/public/sitemap");
+  get<{
+    jobs: { slug: string; lastmod: string | null }[];
+    categories: { slug: string; lastmod: string | null }[];
+    latest?: string | null;
+  }>("/api/public/sitemap");

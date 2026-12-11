@@ -8,7 +8,9 @@ the posting text and the link to apply. Never a person, a referrer, an address, 
 
 Browse pages group the roles the way people search for them (remote from India, visa sponsorship, a country, an
 internship, a kind of role). Every role page carries Google's JobPosting structured data (`json_ld`), built from the
-posting only: nothing is invented, so a field the posting does not state is left out.
+posting only: nothing is invented, so a field the posting does not state is left out. The one exception is
+validThrough, which is the listing's own horizon (VALID_DAYS after the board last listed the role), not a claim about
+the employer's deadline.
 
 Layering: api level (db, normalize-level helpers remote_policy and visa_route); the api serves it.
 """
@@ -19,7 +21,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from sqlalchemy import func
@@ -79,6 +81,7 @@ class Row:
     pay: str | None
     posted: datetime | None
     seen: datetime | None
+    last_seen: datetime | None = None     # the last time its board still listed it
 
     @property
     def when(self) -> datetime | None:
@@ -182,7 +185,7 @@ def _row(job: Job) -> Row:
                country=visa_route.country_of(job.location), visa=route.why if route else None,
                internship=bool(job.is_internship), level=job.eligibility_level or (
                    "fresher" if job.fresher == "fresher" else None),
-               pay=pay_text(job), posted=job.posted_at, seen=job.first_seen_at)
+               pay=pay_text(job), posted=job.posted_at, seen=job.first_seen_at, last_seen=job.last_seen_at)
 
 
 def rows() -> list[Row]:
@@ -262,6 +265,7 @@ def json_ld(job: Job, company: Company | None, r: Row) -> dict | None:
         "@context": "https://schema.org/", "@type": "JobPosting",
         "title": job.title, "description": desc or escape(job.title or ""),
         "datePosted": _iso_date(r.when),
+        "validThrough": _valid_through(r),
         "employmentType": "INTERN" if job.is_internship else "FULL_TIME",
         "hiringOrganization": {"@type": "Organization", "name": job.company_name,
                                **({"sameAs": company.website} if company and company.website else {})},
@@ -285,6 +289,19 @@ def json_ld(job: Job, company: Company | None, r: Row) -> dict | None:
     elif job.stipend_inr_month:
         ld["baseSalary"] = _salary("INR", job.stipend_inr_month, None, "MONTH")
     return {k: v for k, v in ld.items() if v is not None}
+
+
+#: 2026-12-11 (validThrough): postings rarely state a closing date. The listing's own horizon is used instead: this
+#: many days after its board last listed it. Every poll that still finds it moves the date on; once the board drops
+#: it the role closes, its page answers 404 and it leaves the sitemap — so a role is never shown past its close.
+VALID_DAYS = 30
+
+
+def _valid_through(r: Row) -> str | None:
+    base = r.last_seen or r.seen or r.posted
+    if base is None:
+        return None
+    return (base.replace(tzinfo=timezone.utc) + timedelta(days=VALID_DAYS)).isoformat(timespec="seconds")
 
 
 def _salary(currency: str, lo, hi, unit: str) -> dict:
@@ -322,9 +339,16 @@ def detail(job_id: int) -> dict | None:
 
 
 def sitemap() -> dict:
-    """Every public role (slug + last change) and every category that has roles."""
-    return {"jobs": [{"slug": slug(r.id, r.title, r.company), "lastmod": _iso_date(r.when)} for r in rows()],
-            "categories": [c["slug"] for c in categories() if c["count"]]}
+    """Every public role (slug + last change) and every browse page that has roles, with the date of its newest
+    role as its last change; `latest` is the newest role overall (the /jobs page's last change)."""
+    all_rows = rows()
+    cats = []
+    for c in CATEGORIES:
+        newest = next((r for r in all_rows if c.test(r)), None)      # rows are newest first
+        if newest is not None:
+            cats.append({"slug": c.slug, "lastmod": _iso_date(newest.when)})
+    return {"jobs": [{"slug": slug(r.id, r.title, r.company), "lastmod": _iso_date(r.when)} for r in all_rows],
+            "categories": cats, "latest": _iso_date(all_rows[0].when) if all_rows else None}
 
 
 __all__ = ["CATEGORIES", "listing", "detail", "categories", "sitemap", "json_ld", "slug", "public_filter"]

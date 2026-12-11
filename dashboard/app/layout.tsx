@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Azeret_Mono, Bricolage_Grotesque, Inter_Tight } from "next/font/google";
 import "./globals.css";
 import { StaleBanner } from "@/components/stale-banner";
+import { SITE_URL } from "@/lib/public-api";
 
 // Display: a variable grotesque with actual opinions in its letterforms, used only at
 // headline sizes so its character reads without shouting.
@@ -15,7 +16,6 @@ const body = Inter_Tight({ subsets: ["latin"], variable: "--font-inter-tight", d
 // instrument feel a chart's marginalia wants, and real tabular figures.
 const mono = Azeret_Mono({ subsets: ["latin"], variable: "--font-azeret", display: "swap" });
 
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://zonuly.tejmul.in").replace(/\/+$/, "");
 const DESCRIPTION =
   "Fresher and early-career software jobs — remote jobs you can do from India, visa-sponsored roles abroad, " +
   "internships — read from company job boards, with the person who could refer you.";

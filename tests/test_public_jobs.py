@@ -90,7 +90,15 @@ def test_the_sitemap_lists_public_roles_and_non_empty_pages(eng):
                                                       "2-ml-engineer-intern-at-acme-pay",
                                                       "7-full-stack-developer-at-acme-pay",
                                                       "8-platform-engineer-at-acme-pay"]
-    assert "remote-jobs-india" in sm["categories"] and "jobs-in-uk" not in sm["categories"]
+    cats = {c["slug"]: c["lastmod"] for c in sm["categories"]}
+    assert cats["remote-jobs-india"] == "2026-12-11" and "jobs-in-uk" not in cats
+    assert sm["latest"] == "2026-12-11"
+
+
+def test_valid_through_is_the_listing_horizon_after_the_board_last_listed_it(eng):
+    ld = pj.detail(1)["json_ld"]
+    # never seen by a poll since: first seen 2026-12-11 10:01, plus VALID_DAYS
+    assert ld["validThrough"].startswith("2027-01-10T10:01")
 
 
 def test_public_routes_open_without_sign_in_and_only_for_reading():
