@@ -1,4 +1,4 @@
-/*  Route protection: every page except the landing page and /login is refused, on the
+/*  Route protection: every page except the landing page, /login and the public job pages (/jobs) is refused, on the
  *  server, to anyone not signed in. They are sent to /login and brought back afterwards.
  *
  *  The session cookie is checked properly here, not just looked for: it is the signed
@@ -52,7 +52,9 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(dest, request.url));
   }
   if (signedIn && isOperatorPage(pathname)) return NextResponse.redirect(new URL("/dashboard", request.url));
-  if (OPEN.has(pathname) || signedIn) return NextResponse.next();
+  // 2026-12-11: the public job pages, for people and search engines (no people data on them)
+  const isPublicJobs = pathname === "/jobs" || pathname.startsWith("/jobs/");
+  if (OPEN.has(pathname) || isPublicJobs || signedIn) return NextResponse.next();
 
   const login = new URL("/login", request.url);
   login.searchParams.set("next", pathname + search);

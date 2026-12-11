@@ -74,6 +74,8 @@ def _ttl(path: str) -> int | None:
 #: the pages one click away — a cold start answers the first screen before the rest.
 PREWARM = (
     "/api/overview",
+    "/api/public/index",     # 2026-12-11: the public job pages a search engine reads first
+    "/api/public/sitemap",
     "/api/network",
     "/api/companies/grouped",
     "/api/roles?sort=selection&market=india&limit=100&band=high%2Cmedium",

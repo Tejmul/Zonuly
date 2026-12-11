@@ -4,10 +4,12 @@ import { SidebarState } from "@/components/frame";
 import { Rights } from "@/components/rights";
 import { Logo } from "@/components/logo";
 import { SignInGate } from "@/components/sign-in-gate";
+import { RouteTitle } from "@/components/route-title";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <SignInGate>
+    <RouteTitle />
     <AccessProvider>
       <SidebarState>
         <div className="flex min-h-dvh">

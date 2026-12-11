@@ -1,0 +1,27 @@
+# ZoNuLy
+
+> ZoNuLy is a job search and referral tool for fresher and early-career software engineers, especially in India. It reads open roles from companies' own job boards (Greenhouse, Ashby, Lever, Workable and others), keeps the ones a new graduate can get, checks what they pay and how they are remote, and then finds a person at the company who could refer you.
+
+Every role on the public pages links straight to the company's own application. Nothing is invented: pay, location, remote rules and visa routes are shown only when the posting states them.
+
+## Jobs
+
+- [All open roles](https://zonuly.tejmul.in/jobs): fresher and early-career software jobs, newest first, searchable.
+- [Remote software jobs you can do from India](https://zonuly.tejmul.in/jobs/remote-jobs-india): worldwide-remote and remote-from-India roles.
+- [Software jobs with visa sponsorship](https://zonuly.tejmul.in/jobs/visa-sponsorship-jobs): the posting offers sponsorship, the role is in Germany (EU Blue Card), or the company is on its country's public sponsor list.
+- [Fresher software jobs](https://zonuly.tejmul.in/jobs/fresher-jobs): SDE-1, graduate and junior roles.
+- [Software engineering internships](https://zonuly.tejmul.in/jobs/internships)
+- [Software jobs in India](https://zonuly.tejmul.in/jobs/jobs-in-india): Bengaluru, Hyderabad and other Indian offices.
+- [AI and machine learning engineer jobs](https://zonuly.tejmul.in/jobs/ai-ml-engineer-jobs)
+- [Backend](https://zonuly.tejmul.in/jobs/backend-developer-jobs), [frontend](https://zonuly.tejmul.in/jobs/frontend-developer-jobs), [full-stack](https://zonuly.tejmul.in/jobs/full-stack-developer-jobs), [DevOps and cloud](https://zonuly.tejmul.in/jobs/devops-cloud-jobs), [data](https://zonuly.tejmul.in/jobs/data-engineer-jobs) and [mobile](https://zonuly.tejmul.in/jobs/mobile-developer-jobs) roles.
+- Jobs by country: [Germany](https://zonuly.tejmul.in/jobs/jobs-in-germany), [UK](https://zonuly.tejmul.in/jobs/jobs-in-uk), [Netherlands](https://zonuly.tejmul.in/jobs/jobs-in-netherlands), [Canada](https://zonuly.tejmul.in/jobs/jobs-in-canada), [US](https://zonuly.tejmul.in/jobs/jobs-in-usa).
+
+## How it works
+
+- Roles come from the companies' own job boards and are re-read several times a day; a closed role leaves the site.
+- Each role is checked for the experience it asks for, so senior roles are not listed.
+- Signed-in users see who at the company could refer them, proved to still work there.
+
+## Optional
+
+- [Sitemap](https://zonuly.tejmul.in/sitemap.xml): every public role.
