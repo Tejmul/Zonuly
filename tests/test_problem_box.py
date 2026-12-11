@@ -201,3 +201,24 @@ def test_the_catalyst_store_makes_the_documented_calls(monkeypatch):
     c.list("o'neil@example.com", request=object())
     assert "user_email = 'o''neil@example.com'" in calls[-1][2]["json"]["query"]
     assert c.get("1 OR 1=1", request=object()) is None
+
+
+def test_a_returning_user_stays_signed_in_their_session_is_renewed():
+    from jobhunter.api import app
+
+    fresh = TestClient(app)
+    fresh.cookies.set(access.SESSION_COOKIE, tokens.session_for({"id": 1, "email": "ann@example.com"}))
+    r = fresh.get("/api/auth/me")
+    assert r.json()["user"]["email"] == "ann@example.com" and "set-cookie" not in r.headers   # not yet a day old
+
+    old = TestClient(app)
+    old.cookies.set(access.SESSION_COOKIE,
+                    tokens.sign("session", {"uid": "1", "email": "ann@example.com"}, tokens.SESSION_TTL - 3 * 86400))
+    r = old.get("/api/auth/me")
+    assert r.json()["user"]["email"] == "ann@example.com"
+    renewed = tokens.read_session(r.cookies.get(access.SESSION_COOKIE))
+    assert renewed["email"] == "ann@example.com" and renewed["exp"] > tokens.read_session(
+        tokens.sign("session", {}, tokens.SESSION_TTL - 60))["exp"]
+    assert "httponly" in r.headers["set-cookie"].lower() and r.headers["cache-control"] == "no-store"
+    # the same session sends a report with no new sign-in
+    assert _report(old).status_code == 201

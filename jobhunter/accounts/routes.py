@@ -105,9 +105,18 @@ def _record(email: str, *, provider: str, request: Request, name: str | None = N
 # ------------------------------------------------------------------- who am I
 
 # ZONULY ▸ api route GET /me · sign-in · auth ▸ api · sign-in · accounts ▸ routes.me(): GET /api/auth/me — return the signed-in user, whether auth is required, and the sign-in methods on.
+#: 2026-12-12 (his ask: "the users who have already logged in should not get the problem of logging in again"):
+#: a session used at least this long after it was issued is renewed for another SESSION_TTL, so someone who keeps
+#: coming back stays signed in; 30 days away still signs them out.
+RENEW_AFTER = 24 * 3600
+
+
 @router.get("/me")
-def me(request: Request):
-    """GET /api/auth/me — return the signed-in user, whether auth is required, and the sign-in methods on."""
+def me(request: Request, response: Response):
+    """GET /api/auth/me — return the signed-in user, whether auth is required, and the sign-in methods on.
+    A session over a day old is renewed here (RENEW_AFTER)."""
+    import time
+
     session = access.session_user(request.headers)
     user = None
     if session and session.get("uid") != "internal":
@@ -115,6 +124,9 @@ def me(request: Request):
 
         user = {"id": session["uid"], "email": session["email"],
                 "admin": reports.is_admin({"email": str(session["email"])})}
+        if int(session.get("exp") or 0) - time.time() < tokens.SESSION_TTL - RENEW_AFTER and tokens.configured():
+            _set_session(response, {"id": session["uid"], "email": session["email"]})
+            response.headers["Cache-Control"] = "no-store"
     return {
         "auth_required": access.AUTH_REQUIRED,
         "user": user,

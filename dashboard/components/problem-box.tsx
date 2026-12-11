@@ -3,31 +3,75 @@
 /*  "Report a problem" — a small button at the bottom-right of every signed-in page (2026-12-12, his ask). It opens a
  *  panel: what kind (Problem · Suggestion · Other), what happened, and up to three screenshots (add, drop or paste).
  *  The page it was opened on goes with it. A user with no name on their account is asked once; it is saved to their
- *  profile. The draft survives closing the panel. lib/reports.ts; the API is jobhunter/accounts/report_routes.py. */
+ *  profile. The draft survives closing the panel, a reload, and a session that ended: it is kept in this browser
+ *  (localStorage) until it is sent, and after signing in again the box reopens with it. lib/reports.ts; the API is
+ *  jobhunter/accounts/report_routes.py. */
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, MessageSquareWarning, X } from "lucide-react";
-import { useApi } from "@/lib/api";
-import { useMe } from "@/lib/auth";
+import { ApiError, useApi } from "@/lib/api";
+import { loginHref, useMe } from "@/lib/auth";
 import { KINDS, MAX_IMAGES, sendReport, shrink, type Profile, type ReportKind } from "@/lib/reports";
 import { Button, Input, Textarea } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
+const DRAFT = "zonuly:report-draft";
+const RESUME = "zonuly:report-resume";
+type Draft = { kind: ReportKind; message: string; name: string; images: string[] };
+
+function readDraft(): Draft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const d = JSON.parse(window.localStorage.getItem(DRAFT) ?? "null") as Draft | null;
+    return d && typeof d.message === "string" ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepDraft(d: Draft) {
+  try {
+    if (!d.message.trim() && !d.images.length) window.localStorage.removeItem(DRAFT);
+    else window.localStorage.setItem(DRAFT, JSON.stringify(d));
+  } catch {
+    try {                                          // over the browser's quota: keep the words at least
+      window.localStorage.setItem(DRAFT, JSON.stringify({ ...d, images: [] }));
+    } catch {
+      /* nothing more to do */
+    }
+  }
+}
+
 export function ProblemBox() {
   const { data: me } = useMe();
   const pathname = usePathname();
+  const [draft] = useState(readDraft);
   const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<ReportKind>("problem");
-  const [message, setMessage] = useState("");
-  const [name, setName] = useState("");
-  const [images, setImages] = useState<string[]>([]);
+  const [kind, setKind] = useState<ReportKind>(draft?.kind ?? "problem");
+  const [message, setMessage] = useState(draft?.message ?? "");
+  const [name, setName] = useState(draft?.name ?? "");
+  const [images, setImages] = useState<string[]>(draft?.images ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
   const [sent, setSent] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+
+  // the draft is kept in this browser until it is sent
+  useEffect(() => {
+    if (typeof window !== "undefined") keepDraft({ kind, message, name, images });
+  }, [kind, message, name, images]);
+
+  // back from signing in again after a session ended mid-report: reopen with the draft
+  useEffect(() => {
+    if (!me?.user || typeof window === "undefined" || !window.localStorage.getItem(RESUME)) return;
+    window.localStorage.removeItem(RESUME);
+    const t = window.setTimeout(() => setOpen(true), 0);
+    return () => window.clearTimeout(t);
+  }, [me?.user]);
 
   const signedIn = Boolean(me?.user);
   const canReport = signedIn || me?.auth_required === false;      // a laptop with no sign-in: the one local user
@@ -97,7 +141,12 @@ export function ProblemBox() {
       setImages([]);
       setKind("problem");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) {
+        window.localStorage.setItem(RESUME, "1");
+        setExpired(true);
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -210,6 +259,12 @@ export function ProblemBox() {
               <div className="text-[11px] text-ink-3">You can also paste a screenshot (⌘V / Ctrl+V) or drop it here.</div>
 
               {error ? <div role="alert" className="text-[12px] text-ink">{error}</div> : null}
+              {expired ? (
+                <div role="alert" className="text-[12px] leading-relaxed text-ink">
+                  Your sign-in has expired. Your report is saved here —{" "}
+                  <a href={loginHref()} className="underline underline-offset-2">sign in again</a> and it will be waiting.
+                </div>
+              ) : null}
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] text-ink-3">We&rsquo;ll email you when it&rsquo;s resolved.</span>
