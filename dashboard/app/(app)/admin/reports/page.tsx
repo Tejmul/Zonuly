@@ -4,9 +4,11 @@
  *  page, what they wrote, their screenshots. "Working on it" shows the user that status on their Profile; "Resolved"
  *  emails them once ("Thanks for telling us about this. The issue you reported has been resolved.") with the note,
  *  if any. A mail that failed says so, and Resolve again retries it. The API admits admins only
- *  (ZONULY_ADMIN_EMAILS); this page just says so to anyone else. */
+ *  (ZONULY_ADMIN_EMAILS); this page just says so to anyone else.
+ *  The new-report email links to /admin/reports#r<id> ("Mark resolved"): that report is shown whatever the tab,
+ *  scrolled to once the list has loaded, and outlined. */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApi } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 import { imageUrl, setStatus, type AdminReport, type ReportStatus } from "@/lib/reports";
@@ -29,11 +31,17 @@ export default function AdminReportsPage() {
   const isAdmin = Boolean(me?.user?.admin) || me?.auth_required === false;
   const [tab, setTab] = useState<ReportStatus | "all">("new");
   const all = useApi<Payload>(isAdmin ? "/api/reports/admin" : null);
+  // the report the email linked to (#r<id>); read once, on the client
+  const [focus] = useState(() => (typeof window === "undefined" ? null : /^#r(\d+)$/.exec(window.location.hash)?.[1] ?? null));
+  const loaded = Boolean(all.data);
+  useEffect(() => {
+    if (focus && loaded) document.getElementById(`r${focus}`)?.scrollIntoView({ block: "center" });
+  }, [focus, loaded]);
 
   if (me && !isAdmin) {
     return <Empty title="Only the ZoNuLy team can open this page." hint="To tell us about a problem, use Report a problem at the bottom-right." />;
   }
-  const shown = (all.data?.reports ?? []).filter((r) => tab === "all" || r.status === tab);
+  const shown = (all.data?.reports ?? []).filter((r) => tab === "all" || r.status === tab || r.id === focus);
   const total = all.data?.reports.length ?? 0;
 
   return (
@@ -53,14 +61,16 @@ export default function AdminReportsPage() {
         : !shown.length ? <Panel><Empty title={tab === "new" ? "Nothing new." : "Nothing here."} /></Panel>
         : (
           <div className="space-y-3">
-            {shown.map((r) => <Card key={`${r.id}:${r.note ?? ""}`} r={r} onChange={() => void all.reload()} />)}
+            {shown.map((r) => (
+              <Card key={`${r.id}:${r.note ?? ""}`} r={r} focused={r.id === focus} onChange={() => void all.reload()} />
+            ))}
           </div>
         )}
     </div>
   );
 }
 
-function Card({ r, onChange }: { r: AdminReport; onChange: () => void }) {
+function Card({ r, focused, onChange }: { r: AdminReport; focused: boolean; onChange: () => void }) {
   const [note, setNote] = useState(r.note ?? "");
   const [busy, setBusy] = useState<ReportStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +90,7 @@ function Card({ r, onChange }: { r: AdminReport; onChange: () => void }) {
   }
 
   return (
-    <Panel id={`r${r.id}`} className="px-4 py-3.5">
+    <Panel id={`r${r.id}`} className={cn("px-4 py-3.5", focused && "ring-2 ring-ink")}>
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
         <span className="font-mono text-ink-2">#{r.id}</span>
         <Badge>{r.kind_label}</Badge>
@@ -106,7 +116,7 @@ function Card({ r, onChange }: { r: AdminReport; onChange: () => void }) {
       ) : null}
       {!r.images && r.screenshots_emailed ? (
         <p className="mt-2 text-[12px] text-ink-3">
-          {r.screenshots_emailed} screenshot{r.screenshots_emailed === 1 ? "" : "s"} — attached to the new-report email (the file store refused them).
+          {r.screenshots_emailed} screenshot{r.screenshots_emailed === 1 ? "" : "s"} — attached to the new-report email (storage refused them).
         </p>
       ) : null}
       <div className="mt-3 space-y-2 border-t border-line pt-3">

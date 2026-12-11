@@ -4,14 +4,21 @@ we will keep the status as 'we are working on it'. Once it is done, we will send
 resolved'").
 
 His choices: signed-in users only (name and email come from the account); a floating "Report a problem" button on every
-page; kinds Problem · Suggestion · Other; screenshots in Catalyst File Store (1 GB in the Development environment, so it
-can never bill), not Stratus; mail from no-reply@tejmul.in; the admin is told of each new report by email and works them
+page; kinds Problem · Suggestion · Other; screenshots in Catalyst Stratus (moved from File Store on 2026-12-12, his
+"shift that to Stratus so that we don't take a risk": File Store reached its end of life on 2026-10-31); mail from
+no-reply@tejmul.in; the admin is told of each new report by email and works them
 on an admin page; the user is emailed once, when the report is resolved.
 
 Where reports live, like accounts (store.py): the deployed database is a snapshot replaced on every deploy, so on
 AppSail (ZONULY_ACCOUNTS=catalyst) a report is a row of the Catalyst Data Store table ZonulyReports — three columns,
-`user_email`, `status` and `data` (Text, the rest as JSON) — and its screenshots are files in the File Store folder
-ZonulyReports (found by name, or ZONULY_REPORTS_FOLDER holds its id). On a laptop: data/accounts.db and data/reports/.
+`user_email`, `status` and `data` (Text, the rest as JSON) — and its screenshots (and profile pictures) are objects in
+the Stratus bucket ZONULY_STRATUS_BUCKET (default zonuly-reports). Screenshots stored before the move have numeric ids
+and are still read from the File Store folder ZonulyReports. On a laptop: data/accounts.db and data/reports/.
+
+Stratus is free for 1,000 uploads a month; past that Catalyst bills (a $5 minimum), and the budget is $0. So every
+upload is counted on a meter row in the same table (status "meter", user_email "meter:stratus:YYYY-MM") and refused at
+STRATUS_MONTHLY_UPLOADS (900). A refused upload loses nothing: the report is kept and its screenshots reach the admins
+attached to the email, as they always do.
 
 The admins are ZONULY_ADMIN_EMAILS (comma-separated; a GitHub secret, never in this public repo). On a laptop there is
 one user and nothing to decide: the local API is its admin.
@@ -35,9 +42,12 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, quote
+
+import httpx
 
 from jobhunter import ROOT, access, secret
-from jobhunter.accounts.store import CatalystStore, StoreError
+from jobhunter.accounts.store import CatalystStore, StoreError, _header
 
 log = logging.getLogger(__name__)
 
@@ -52,11 +62,20 @@ MAX_IMAGE_BYTES = 1_500_000
 #: per account, per hour
 RATE_PER_HOUR = 5
 TABLE = os.environ.get("ZONULY_REPORTS_TABLE", "ZonulyReports")
-FOLDER = os.environ.get("ZONULY_REPORTS_FOLDER", "ZonulyReports")
+FOLDER = os.environ.get("ZONULY_REPORTS_FOLDER", "ZonulyReports")      # File Store: read-only, for the old screenshots
+BUCKET = os.environ.get("ZONULY_STRATUS_BUCKET", "zonuly-reports")
+#: under the 1,000 free uploads a month (Catalyst Stratus pricing): the meter refuses the rest, nothing can bill
+STRATUS_MONTHLY_UPLOADS = 900
+METER = "meter"
 LOCAL_USER = {"email": "local@zonuly", "uid": "local"}
 
 _MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"))
 _EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
+_KEY = re.compile(r"[0-9a-f]{32}\.(png|jpg|gif|webp)")
+#: the Stratus host for each Catalyst data centre (docs: Upload Object), keyed by the API domain's ending
+_STRATUS_DC = ((".zoho.in", ".zohostratus.in"), (".zoho.eu", ".zohostratus.eu"), (".zoho.com.au", ".zohostratus.com.au"),
+               (".zohocloud.ca", ".zohostratus.ca"), (".zoho.sa", ".zohostratus.sa"), (".zoho.jp", ".zohostratus.jp"),
+               (".zoho.com", ".zohostratus.com"))
 
 
 class ReportError(ValueError):
@@ -217,14 +236,18 @@ class SqliteReports:
 
 
 class CatalystReports:
-    """The Catalyst Data Store table ZonulyReports + the File Store folder ZonulyReports, reached with the admin
-    credential the Catalyst gateway puts on every request (the same way as accounts, store.CatalystStore)."""
+    """The Catalyst Data Store table ZonulyReports + the Stratus bucket for screenshots and profile pictures, reached
+    with the admin credential the Catalyst gateway puts on every request (the same way as accounts,
+    store.CatalystStore). Stratus is called the way Catalyst's own Python SDK calls it as admin
+    (zcatalyst_sdk/stratus: AuthUtil + Bucket.put_object/get_object): POST /bucket/signature gives a signed policy,
+    then PUT / GET https://{bucket}[-development].zohostratus.in/_signed/{key} with it as query parameters."""
 
     name = "catalyst"
 
     def __init__(self):
         self.c = CatalystStore()
         self._folder: str | None = FOLDER if FOLDER.isdigit() else None
+        self._sign: tuple[float, dict] | None = None        # (good until, epoch s; the query parameters)
 
     def _q(self, request, query: str) -> list[dict]:
         out = self.c._call(request, "POST", "/query", accept="application/vnd.catalyst.v2+zcql", json={"query": query})
@@ -252,6 +275,7 @@ class CatalystReports:
         if not str(rid).isdigit():
             return None
         rows = self._q(request, f"SELECT * FROM {TABLE} WHERE ROWID = {int(rid)}")
+        rows = [r for r in rows if r.get("status") != METER]
         return self._rec(rows[0]) if rows else None
 
     def list(self, email: str | None = None, request=None) -> list[dict]:
@@ -259,10 +283,82 @@ class CatalystReports:
             safe = email.replace("'", "''")
             q = f"SELECT * FROM {TABLE} WHERE user_email = '{safe}' ORDER BY CREATEDTIME DESC LIMIT 200"
         else:
-            q = f"SELECT * FROM {TABLE} ORDER BY CREATEDTIME DESC LIMIT 300"
-        return [self._rec(r) for r in self._q(request, q)]
+            q = f"SELECT * FROM {TABLE} ORDER BY CREATEDTIME DESC LIMIT 300"       # the meter rows are dropped below
+        return [self._rec(r) for r in self._q(request, q) if r.get("status") != METER]
+
+    # ---- Stratus
+
+    def _bucket_url(self, request) -> str:
+        """https://{bucket}[-development].zohostratus.{dc} — the environment from the gateway's header, the data centre
+        from the API domain (X_ZOHO_STRATUS_RESOURCE_SUFFIX, which the SDK reads, wins when AppSail sets it)."""
+        suffix = os.environ.get("X_ZOHO_STRATUS_RESOURCE_SUFFIX")
+        if not suffix:
+            host = self.c.base.split("://", 1)[-1].split("/", 1)[0]
+            suffix = next((s for end, s in _STRATUS_DC if host.endswith(end)), ".zohostratus.in")
+        env = (_header(request.headers, "X-ZC-Environment") if request is not None else None) or "Development"
+        return f"https://{BUCKET}{'-development' if env == 'Development' else ''}{suffix}"
+
+    def _signature(self, request) -> dict:
+        """The bucket's signed policy (stsPolicy, stsSignature), kept until five minutes before it expires."""
+        if self._sign and self._sign[0] > time.time():
+            return self._sign[1]
+        out = self.c._call(request, "POST", "/bucket/signature", params={"bucket_name": BUCKET})
+        d = out.get("data") or {}
+        if not d.get("signature"):
+            raise StoreError(f"Stratus gave no signature for bucket {BUCKET} — is it created in the console?")
+        params = {k: v[0] for k, v in parse_qs(d["signature"]).items()}
+        until = int(d.get("expiry_time") or 0) / 1000 - 300
+        self._sign = (until, params)
+        return params
+
+    def _object(self, request, method: str, key: str, **kwargs) -> httpx.Response:
+        url = f"{self._bucket_url(request)}/_signed/{quote(key)}"
+        try:
+            r = httpx.request(method, url, params=self._signature(request), timeout=20, **kwargs)
+        except httpx.HTTPError as e:
+            raise StoreError(f"Stratus unreachable: {e}") from e
+        if r.status_code >= 400:
+            if r.status_code in (401, 403):
+                self._sign = None                           # a stale signature: the next call asks for a new one
+            raise StoreError(f"Stratus {method} {key} -> HTTP {r.status_code}: {r.text[:300]}")
+        return r
+
+    def _meter(self, request) -> None:
+        """Count one upload this month; refuse past STRATUS_MONTHLY_UPLOADS so the free tier is never passed."""
+        month = datetime.now(timezone.utc).strftime("%Y-%m")
+        tag = f"meter:stratus:{month}"
+        rows = self._q(request, f"SELECT * FROM {TABLE} WHERE user_email = '{tag}'")
+        if not rows:
+            self.c._call(request, "POST", f"/table/{TABLE}/row",
+                         json=[{"user_email": tag, "status": METER, "data": json.dumps({"uploads": 1})}])
+            return
+        row = rows[0]
+        try:
+            used = int(json.loads(row.get("data") or "{}").get("uploads") or 0)
+        except (ValueError, AttributeError):
+            used = 0
+        if used >= STRATUS_MONTHLY_UPLOADS:
+            raise StoreError(f"Stratus: {used} uploads this month, the free-tier guard is {STRATUS_MONTHLY_UPLOADS}")
+        self.c._call(request, "PATCH", f"/table/{TABLE}/row",
+                     json=[{"ROWID": row["ROWID"], "data": json.dumps({"uploads": used + 1})}])
+
+    def put_image(self, data: bytes, mime: str, request=None) -> str:
+        key = f"{uuid.uuid4().hex}.{_EXT[mime]}"
+        self._meter(request)
+        self._object(request, "PUT", key, content=data,
+                     headers={"Content-Type": mime, "compress": "false", "overwrite": "false"})
+        return key
+
+    def read_image(self, fid: str, request=None) -> bytes:
+        fid = str(fid)
+        if _KEY.fullmatch(fid):
+            return self._object(request, "GET", fid).content
+        if fid.isdigit():                                   # stored in File Store before 2026-12-12
+            return self.c._call(request, "GET", f"/folder/{self.folder(request)}/file/{fid}/download", raw=True).content
+        raise StoreError("no such screenshot")
 
     def folder(self, request) -> str:
+        """The old File Store folder's id (read-only now)."""
         if self._folder is None:
             out = self.c._call(request, "GET", "/folder")
             for f in out.get("data") or []:
@@ -270,20 +366,8 @@ class CatalystReports:
                     self._folder = str(f["id"])
                     break
             else:
-                raise StoreError(f"no File Store folder named {FOLDER} — create it in the Catalyst console")
+                raise StoreError(f"no File Store folder named {FOLDER}")
         return self._folder
-
-    def put_image(self, data: bytes, mime: str, request=None) -> str:
-        name = f"{uuid.uuid4().hex}.{_EXT[mime]}"
-        out = self.c._call(request, "POST", f"/folder/{self.folder(request)}/file",
-                           files={"code": (name, data, mime)}, data={"file_name": name})
-        d = out.get("data") or {}
-        return str((d[0] if isinstance(d, list) else d)["id"])
-
-    def read_image(self, fid: str, request=None) -> bytes:
-        if not str(fid).isdigit():
-            raise StoreError("no such screenshot")
-        return self.c._call(request, "GET", f"/folder/{self.folder(request)}/file/{fid}/download", raw=True).content
 
 
 def _data(rec: dict) -> dict:
@@ -351,11 +435,19 @@ def admin_mail(rec: dict) -> tuple[str, str, str]:
     link = f"{site()}/admin/reports#r{rec['id']}"
     subject = f"[ZoNuLy] {kind} #{rec['id']}: {first_line}"
     shots = len(rec.get("files") or []) or rec.get("screenshots_emailed") or 0
+    # 2026-12-12: no Reply-To. Answering this email would write to the user from the admin's own inbox; the user hears
+    # back from no-reply@tejmul.in when the report is marked resolved. The button opens the report on the admin page,
+    # where one click resolves it and sends that email — a link that changed state by itself would be clicked by mail
+    # scanners.
     text = (f"{kind} from {who}\nPage: {rec.get('page') or '—'}\nScreenshots (attached): {shots}\n\n"
-            f"{rec.get('message')}\n\nOpen it: {link}\n")
+            f"{rec.get('message')}\n\nMark resolved: {link}\n(opens the report; Resolved there emails the user from "
+            "ZoNuLy, not from you)\n")
     body = (f"<p><b>{html.escape(kind)}</b> from {html.escape(who)}<br>Page: {html.escape(rec.get('page') or '—')}"
             f"<br>Screenshots (attached): {shots}</p>{_quote(rec.get('message') or '')}"
-            f"<p><a href=\"{link}\">Open it on the admin page</a></p>")
+            f"<p><a href=\"{link}\" style=\"display:inline-block;padding:9px 16px;background:#111;color:#fff;"
+            "text-decoration:none;border-radius:6px;font-weight:600\">Mark resolved</a></p>"
+            "<p style=\"color:#666;font-size:12px\">Opens the report on the admin page. Resolved there emails the user "
+            "from ZoNuLy, not from you; replying to this email reaches no one.</p>")
     return subject, text, _page(body)
 
 
@@ -406,8 +498,8 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
     try:
         rec["files"] = [{"id": st.put_image(data, mime, request=request), "mime": mime} for data, mime in images]
     except StoreError as e:
-        # 2026-12-12: Catalyst File Store reached its end of life on 2026-10-31 and may refuse uploads. The report is
-        # kept without stored screenshots; they reach the admins attached to the new-report email either way.
+        # Stratus refused (the bucket missing, the free-tier meter full, a network fault). The report is kept without
+        # stored screenshots; they reach the admins attached to the new-report email either way.
         log.warning("reports: screenshots not stored (%s); they go by email", e)
         rec["files"], rec["screenshots_emailed"] = [], len(images)
     try:
@@ -420,7 +512,7 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
     sent = []
     for to in sorted(admins()):
         try:
-            _send(to, admin_mail(rec), request, reply_to=rec["email"], attachments=_attachments(images))
+            _send(to, admin_mail(rec), request, attachments=_attachments(images))
             sent.append(to)
         except Exception as e:  # noqa: BLE001 — the report is kept; the admin page shows it anyway
             log.warning("reports: admin note for #%s not sent: %s", rec["id"], e)
@@ -457,7 +549,7 @@ def _by_email(rec: dict, images: list[tuple[bytes, str]], request) -> dict:
     sent = 0
     for to in sorted(admins()):
         try:
-            _send(to, (subject, text, body), request, reply_to=rec["email"], attachments=attachments)
+            _send(to, (subject, text, body), request, attachments=attachments)
             sent += 1
         except Exception as e:  # noqa: BLE001
             log.warning("reports: fallback mail to %s failed: %s", to, e)
