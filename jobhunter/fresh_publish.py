@@ -293,7 +293,13 @@ def status() -> dict:
 
     with get_session() as s:
         if access.PUBLIC:
-            return {"applied_at": get_setting(s, APPLIED_KEY) or None, "last_check": dict(_LAST) or None}
+            from jobhunter.db import DB_PATH
+
+            du = shutil.disk_usage(DB_PATH.parent)
+            disk = {k: round(getattr(du, k) / 1_048_576, 1) for k in ("total", "used", "free")}
+            disk["db_mb"] = round(DB_PATH.stat().st_size / 1_048_576, 1) if DB_PATH.exists() else None
+            return {"applied_at": get_setting(s, APPLIED_KEY) or None, "last_check": dict(_LAST) or None,
+                    "disk": disk}
         return {"since": get_setting(s, SINCE_KEY) or None, "pushed": get_setting(s, PUSHED_KEY) or None}
 
 
