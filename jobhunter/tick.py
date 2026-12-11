@@ -254,6 +254,7 @@ STEP_KIND = {
     **dict.fromkeys(("priority", "priority_after", "grade", "pay", "pay_floor", "selection", "decide",
                      "complete", "company_score"), "score"),
     "applied_people": "scrape",
+    "fresh_publish": "export",
 }
 
 
@@ -772,6 +773,10 @@ def run_free(budget_s: int | None = None) -> dict:
         _recomputed()
 
     _step(s, "complete", _complete)
+    # 2026-12-11: what this tick found goes live on the public instance within minutes, not at tomorrow's snapshot
+    from jobhunter import fresh_publish
+
+    _step(s, "fresh_publish", fresh_publish.publish)
     if PAID_HOURLY and PAID_STEPS and time.time() - t0 < budget_s + 600:
         s["paid_slice"] = run_paid(hourly=True)
     s["status"] = harvest.status()

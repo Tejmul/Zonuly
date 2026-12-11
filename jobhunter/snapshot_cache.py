@@ -93,6 +93,17 @@ PREWARM = (
 
 
 # ZONULY ▸ cache · deployment · snapshot ▸ api · response cache middleware ▸ class snapshot_cache.SnapshotCache: Pure ASGI middleware: GET 200 JSON responses, kept by path + query, LRU-bounded.
+#: bumped when the data under a public instance changes (jobhunter/fresh_publish.py applied new rows):
+#: every SnapshotCache empties itself on its next request
+_EPOCH = 0
+
+
+def invalidate() -> None:
+    """Forget every kept answer: the rows under them changed."""
+    global _EPOCH
+    _EPOCH += 1
+
+
 class SnapshotCache:
     """Pure ASGI middleware: GET 200 JSON responses, kept by path + query, LRU-bounded."""
 
@@ -108,6 +119,7 @@ class SnapshotCache:
         #: visitor ask for the same heavy read at once; computing it twice on a small
         #: instance makes both wait about twice as long, so the second waits for the first.
         self.inflight: dict[str, asyncio.Event] = {}
+        self.epoch = _EPOCH
 
     # ZONULY ▸ cache · access control · deployment · snapshot ▸ api · response cache middleware ▸ snapshot_cache.SnapshotCache._cacheable(): True for public-mode GET /api/ requests that are not skipped paths or operator req…
     def _cacheable(self, scope) -> bool:
@@ -128,6 +140,10 @@ class SnapshotCache:
             await self.app(scope, receive, send)
             return
 
+        if self.epoch != _EPOCH:            # new rows under the snapshot: start again
+            self.store.clear()
+            self.born.clear()
+            self.size, self.epoch = 0, _EPOCH
         key = scope["path"] + "?" + scope.get("query_string", b"").decode("latin-1")
         while (pending := self.inflight.get(key)) is not None:
             await pending.wait()

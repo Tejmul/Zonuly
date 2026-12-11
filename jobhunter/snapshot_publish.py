@@ -72,6 +72,11 @@ def run() -> dict:
         out["apply"] = ap.publish()
         if out["upload"].get("pushed"):
             out["deploy"] = deploy()
+            if out["deploy"].get("started"):
+                # the fresh file now adds to this snapshot (jobhunter/fresh_publish.py)
+                from jobhunter import fresh_publish
+
+                fresh_publish.mark_snapshot(out["build"].get("stamp"))
     OUT.unlink(missing_ok=True)                         # 220 MB; the .gz stays until the next build
     out["seconds"] = round(time.monotonic() - t0, 1)
     ok = bool(out.get("deploy", {}).get("started"))
