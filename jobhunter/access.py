@@ -71,6 +71,8 @@ _AUTH_PREFIX = "/api/auth/"
 
 #: What a visitor who has not signed in may still read: the landing page's counters.
 _OPEN_WHEN_GATED = ("/api/overview",)
+#: 2026-12-11 (public job pages for search engines, jobhunter/public_jobs.py): roles and browse pages, no people
+_OPEN_PREFIX_WHEN_GATED = ("/api/public/",)
 
 #: Methods a visitor may use. Everything else mutates something.
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -164,7 +166,7 @@ def session_user(headers) -> dict | None:
 def is_open_when_gated(method: str, path: str) -> bool:
     """Readable without signing in, even with the gate up."""
     return path in _ALWAYS or path.startswith(_AUTH_PREFIX) or (
-        method in _READ_METHODS and path in _OPEN_WHEN_GATED
+        method in _READ_METHODS and (path in _OPEN_WHEN_GATED or path.startswith(_OPEN_PREFIX_WHEN_GATED))
     )
 
 

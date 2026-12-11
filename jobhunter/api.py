@@ -875,6 +875,48 @@ def list_jobs(
         return {"total": total, "items": [_job_dict(j) for j in rows]}
 
 
+# ---------------------------------------------------------------- public job pages (search engines, no sign-in)
+# 2026-12-11 (jobhunter/public_jobs.py): readable without signing in (access._OPEN_PREFIX_WHEN_GATED); no people.
+
+@app.get("/api/public/index")
+def public_index() -> dict:
+    """The browse pages with their counts, and the newest public roles."""
+    from jobhunter import public_jobs
+
+    return {"categories": public_jobs.categories(), "latest": public_jobs.listing(limit=30)["items"]}
+
+
+@app.get("/api/public/jobs")
+def public_jobs_list(cat: str | None = None, q: str | None = None, limit: int = Query(50, le=200),
+                     offset: int = Query(0, ge=0)) -> dict:
+    """Public roles, newest first: every one, or one browse page (`cat`), optionally searched (`q`)."""
+    from jobhunter import public_jobs
+
+    out = public_jobs.listing(cat, q=q, limit=limit, offset=offset)
+    if out is None:
+        raise HTTPException(404, "no such category")
+    return out
+
+
+@app.get("/api/public/jobs/{job_id}")
+def public_job(job_id: int) -> dict:
+    """One public role with its JobPosting data; 404 once it closes or when it is not public."""
+    from jobhunter import public_jobs
+
+    out = public_jobs.detail(job_id)
+    if out is None:
+        raise HTTPException(404, "not a public role")
+    return out
+
+
+@app.get("/api/public/sitemap")
+def public_sitemap() -> dict:
+    """Every public role's slug and date, and the browse pages that have roles: for /sitemap.xml."""
+    from jobhunter import public_jobs
+
+    return public_jobs.sitemap()
+
+
 # ZONULY ▸ api route GET /api/jobs/{job_id} · enrichment · people search · referrers ▸ api · fastapi controllers ▸ api.get_job(): GET /api/jobs/{job_id} — one job with its description, company and contacts; 404 if missi…
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: int) -> dict:

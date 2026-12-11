@@ -30,6 +30,17 @@ type Totals = {
   contacts: { total: number; verified: number; by_affiliation?: Record<string, number> };
 };
 
+const JOB_LINKS: [string, string][] = [
+  ["/jobs", "All jobs"],
+  ["/jobs/remote-jobs-india", "Remote jobs from India"],
+  ["/jobs/visa-sponsorship-jobs", "Visa sponsorship jobs"],
+  ["/jobs/fresher-jobs", "Fresher jobs"],
+  ["/jobs/internships", "Internships"],
+  ["/jobs/ai-ml-engineer-jobs", "AI / ML engineer jobs"],
+  ["/jobs/jobs-in-india", "Jobs in India"],
+  ["/jobs/jobs-in-germany", "Jobs in Germany"],
+];
+
 /* Where the leads come from, tagged by what each channel is actually good for rather
    than numbered — the order is not a sequence, the jobs are different. */
 const SOURCES = [
@@ -369,6 +380,12 @@ export default function Landing() {
       </section>
 
       <footer className="border-t border-line">
+        {/* 2026-12-11: the public job pages, linked from the front door so people and search engines find them */}
+        <nav className="mx-auto flex max-w-6xl flex-wrap gap-x-5 gap-y-2 px-6 pt-8 text-[12.5px] text-ink-2" aria-label="Jobs">
+          {JOB_LINKS.map(([href, label]) => (
+            <Link key={href} href={href} className="hover:text-ink hover:underline">{label}</Link>
+          ))}
+        </nav>
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-10">
           <Logo href={null} size={16} className="text-[12px]" />
           <p className="max-w-[52ch] text-[11.5px] leading-relaxed text-ink-3">
@@ -408,6 +425,12 @@ function SiteHeader() {
       <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
         <Logo size={18} className={`text-[13px] ${solid ? "text-ink" : "text-[var(--ground-ink)]"}`} />
         <div className={`flex items-center gap-1 ${solid ? "text-ink" : "hero-chrome text-[var(--ground-ink)]"}`}>
+          <Link
+            href="/jobs"
+            className="inline-flex h-9 cursor-pointer items-center rounded-md px-3 text-[13px] font-medium opacity-80 transition-opacity hover:opacity-100"
+          >
+            Jobs
+          </Link>
           <Link
             href="#sources"
             className="hidden h-9 cursor-pointer items-center rounded-md px-3 text-[13px] font-medium opacity-80 transition-opacity hover:opacity-100 sm:inline-flex"
