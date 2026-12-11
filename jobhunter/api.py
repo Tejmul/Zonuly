@@ -580,6 +580,7 @@ def health() -> dict:
         "scheduler": part(scheduler.status),
         "access": access.status(),
         "snapshot": _snapshot_status(),
+        "fresh_rows": part(lambda: __import__("jobhunter.fresh_publish", fromlist=["status"]).status()),
         "freshness": part(freshness),
         "review_mode": part(lambda: __import__("jobhunter.outreach.review_mode", fromlist=["describe"]).describe()),
     }
