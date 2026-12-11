@@ -222,3 +222,17 @@ def test_a_returning_user_stays_signed_in_their_session_is_renewed():
     assert "httponly" in r.headers["set-cookie"].lower() and r.headers["cache-control"] == "no-store"
     # the same session sends a report with no new sign-in
     assert _report(old).status_code == 201
+
+
+def test_a_profile_picture_is_stored_and_shown_only_to_its_owner():
+    ann = _client("ann@example.com")
+    assert ann.get("/api/auth/avatar").status_code == 404                     # none yet: the page shows the initial
+    r = ann.put("/api/auth/avatar", json={"image": f"data:image/png;base64,{PNG}"})
+    assert r.status_code == 200 and r.json()["avatar"]
+    got = ann.get("/api/auth/avatar")
+    assert got.status_code == 200 and got.headers["content-type"] == "image/png"
+    assert ann.get("/api/auth/profile").json()["avatar"] == r.json()["avatar"]
+    assert _client("bob@example.com").get("/api/auth/avatar").status_code == 404
+    assert _client(None).put("/api/auth/avatar", json={"image": PNG}).status_code == 401
+    bad = ann.put("/api/auth/avatar", json={"image": base64.b64encode(b"<svg onload=x>").decode()})
+    assert bad.status_code == 422

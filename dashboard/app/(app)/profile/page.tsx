@@ -1,17 +1,18 @@
 "use client";
 
-/*  Profile (2026-12-12, with the problem box): the account — name, email, how they sign in, member since — and the
- *  user's own reports with where each stands: Received → We're working on it → Resolved. */
+/*  Profile (2026-12-12, with the problem box): a round picture the user can add (click it) and their name — no email
+ *  address on the page, his ask — then their own reports with where each stands: Received → We're working on it →
+ *  Resolved. */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Camera } from "lucide-react";
 import { useApi } from "@/lib/api";
 import { useMe } from "@/lib/auth";
-import { imageUrl, saveName, type Profile, type Report } from "@/lib/reports";
+import { imageUrl, saveAvatar, saveName, shrink, type Profile, type Report } from "@/lib/reports";
+import { Avatar } from "@/components/avatar";
 import { relTime } from "@/lib/utils";
 import { PageHead } from "@/components/shell";
 import { Badge, Button, Empty, ErrorNote, Input, Loading, Panel, PanelHead } from "@/components/ui/primitives";
-
-const PROVIDER: Record<string, string> = { google: "Google", email: "Email code" };
 
 export default function ProfilePage() {
   const { data: me } = useMe();
@@ -21,7 +22,7 @@ export default function ProfilePage() {
 
   return (
     <div className="max-w-3xl">
-      <PageHead title="Profile" description="Your account, and the problems you've reported." />
+      <PageHead title="Profile" description="Your picture and name, and the problems you've reported." />
       {signedIn ? <Account profile={profile.data} error={profile.error} reload={profile.reload} /> : (
         <Panel className="mb-5 px-4 py-4 text-sm text-ink-3">No sign-in on this machine: there is no account to show.</Panel>
       )}
@@ -30,7 +31,7 @@ export default function ProfilePage() {
         {mine.error ? <ErrorNote message={mine.error} onRetry={() => void mine.reload()} />
           : mine.loading && !mine.data ? <Loading rows={3} />
           : !mine.data?.reports.length ? (
-            <Empty title="No reports yet" hint="Use Report a problem at the bottom-right of any page." />
+            <Empty title="No reports yet" hint="Use Report a problem in the menu, or the button at the bottom-right of any page." />
           ) : (
             <ul className="divide-y divide-line">
               {mine.data.reports.map((r) => <MyReport key={r.id} r={r} />)}
@@ -50,8 +51,11 @@ function Account({ profile, error, reload }: { profile: Profile | null; error: s
 function AccountForm({ profile }: { profile: Profile }) {
   const [name, setName] = useState(profile.name ?? "");
   const [savedName, setSavedName] = useState(profile.name ?? "");
+  const [shown, setShown] = useState<Profile>(profile);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
 
   async function save() {
     setSaving(true);
@@ -60,6 +64,7 @@ function AccountForm({ profile }: { profile: Profile }) {
       const p = await saveName(name);
       setSavedName(p.name ?? "");
       setName(p.name ?? "");
+      setShown(p);
       setNote("Saved.");
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
@@ -68,25 +73,51 @@ function AccountForm({ profile }: { profile: Profile }) {
     }
   }
 
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setUploading(true);
+    setNote(null);
+    try {
+      const p = await saveAvatar(await shrink(file, 256));
+      setShown(p);
+      setNote("Picture saved.");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploading(false);
+    }
+  }
+
   return (
     <Panel className="mb-5">
-      <PanelHead title="Account" />
-      <dl className="grid grid-cols-[140px_1fr] gap-x-4 gap-y-3 px-4 py-4 text-sm">
-        <dt className="pt-2 text-ink-3">Name</dt>
-        <dd className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-5 px-5 py-5">
+        <button
+          type="button"
+          onClick={() => picker.current?.click()}
+          disabled={uploading}
+          className="group relative rounded-full"
+          aria-label={shown.avatar ? "Change your picture" : "Add a picture"}
+          title={shown.avatar ? "Change your picture" : "Add a picture"}
+        >
+          <Avatar profile={shown} size={72} />
+          <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-line-strong bg-surface text-ink-2 group-hover:text-ink">
+            <Camera size={12} />
+          </span>
+        </button>
+        <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
+          onChange={(e) => {
+            void pick(e.target.files?.[0]);
+            e.target.value = "";
+          }} />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Your name"
-            className="max-w-xs" />
+            className="max-w-xs" aria-label="Your name" />
           <Button size="md" variant="quiet" disabled={saving || !name.trim() || name.trim() === savedName}
             onClick={() => void save()}>{saving ? "Saving…" : "Save"}</Button>
-          {note ? <span className="text-[12px] text-ink-3">{note}</span> : null}
-        </dd>
-        <dt className="text-ink-3">Email</dt>
-        <dd className="text-ink">{profile.email}</dd>
-        <dt className="text-ink-3">Signs in with</dt>
-        <dd className="text-ink">{PROVIDER[profile.provider ?? ""] ?? "—"}</dd>
-        <dt className="text-ink-3">Member since</dt>
-        <dd className="text-ink">{profile.created_at ? new Date(profile.created_at.replace(" ", "T")).toLocaleDateString() : "—"}</dd>
-      </dl>
+          {uploading ? <span className="text-[12px] text-ink-3">Saving picture…</span>
+            : note ? <span className="text-[12px] text-ink-3">{note}</span> : null}
+        </div>
+      </div>
     </Panel>
   );
 }

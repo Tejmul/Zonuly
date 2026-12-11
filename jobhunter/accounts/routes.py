@@ -321,3 +321,51 @@ def set_profile(body: ProfileBody, request: Request):
     if p is None:
         raise HTTPException(404, "No account for this sign-in.")
     return p
+
+
+class AvatarBody(BaseModel):
+    image: str
+
+
+#: the browser shrinks a picture to 256 px before sending it (dashboard/lib/reports.ts shrink)
+MAX_AVATAR_BYTES = 400_000
+
+
+@router.put("/avatar")
+def set_avatar(body: AvatarBody, request: Request):
+    """PUT /api/auth/avatar — the profile picture: stored beside report screenshots, its id kept on the account."""
+    from jobhunter.accounts import reports
+
+    email = _signed_in(request)
+    try:
+        data, mime = reports.image_bytes(body.image)
+    except reports.ReportError as e:
+        raise HTTPException(422, str(e)) from e
+    if len(data) > MAX_AVATAR_BYTES:
+        raise HTTPException(422, "That picture is too large.")
+    try:
+        fid = reports.get_store().put_image(data, mime, request=request)
+        p = get_store().set_avatar(email, fid, request=request)
+    except StoreError as e:
+        raise HTTPException(503, "Your picture can't be saved right now, please try again in a minute.") from e
+    if p is None:
+        raise HTTPException(404, "No account for this sign-in.")
+    return p
+
+
+@router.get("/avatar")
+def avatar(request: Request):
+    """GET /api/auth/avatar?v=<id> — the signed-in user's own picture (404 when there is none)."""
+    from jobhunter.accounts import reports
+
+    email = _signed_in(request)
+    try:
+        p = get_store().get_user(email, request=request)
+        if not p or not p.get("avatar"):
+            raise HTTPException(404, "No picture.")
+        data = reports.get_store().read_image(p["avatar"], request=request)
+    except StoreError as e:
+        raise HTTPException(404, "No picture.") from e
+    mime = next((m for magic, m in reports._MAGIC if data.startswith(magic)), "image/webp")
+    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=86400",
+                                                    "X-Content-Type-Options": "nosniff"})

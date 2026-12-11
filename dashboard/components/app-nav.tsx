@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  Activity, Banknote, BookOpen, Briefcase, Building2, Calendar, ChevronDown, ChevronRight, Crosshair, Filter, Gauge, Globe, GraduationCap, Inbox, LayoutGrid,
-  Mail, MessageSquare, MessagesSquare, Network, PanelLeft, Send, Settings, Star, Sun, Users, Workflow,
+  Activity, Banknote, BookOpen, Briefcase, Building2, Calendar, ChevronDown, ChevronRight, Filter, Gauge, Globe, GraduationCap, Inbox, LayoutGrid,
+  Mail, MessageSquare, MessageSquareWarning, MessagesSquare, Network, PanelLeft, Send, Settings, Star, Sun, Users, Workflow,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme";
 import { AccountMenu } from "@/components/sign-in-gate";
@@ -14,20 +14,26 @@ import { useAccess } from "@/components/access";
 import { useSidebar } from "@/components/frame";
 import { Logo } from "@/components/logo";
 import { useApi, type GmailSetup } from "@/lib/api";
+import { useIsAdmin } from "@/components/admin-only";
 
-type NavLink = { href: string; label: string; icon: typeof Sun; operatorOnly?: boolean };
+type NavLink = { href: string; label: string; icon: typeof Sun; operatorOnly?: boolean; adminOnly?: boolean; also?: string[] };
 
 // 2026-12-06 (master brief P8): five pages first — what to look at each morning, in that order.
 // Everything that was in the menu before is still there, under "More".
+// 2026-12-12 (his ask: "Today, Scrapers, and Funnel, these three things should be only shown to the admin, not to
+// users"): a user's main menu is Opportunities, Apply and Report a problem; the admin (ZONULY_ADMIN_EMAILS) sees all.
 const PRIMARY: NavLink[] = [
-  { href: "/today", label: "Today", icon: Sun },
+  { href: "/today", label: "Today", icon: Sun, adminOnly: true },
   // every source's verdict, last run, new items and errors (scrape_run, health.py)
-  { href: "/scrapers", label: "Scrapers", icon: Gauge },
-  { href: "/funnel", label: "Funnel", icon: Filter },
-  // companies by the pay-first score (company_score.py)
-  { href: "/opportunities", label: "Opportunities", icon: Banknote },
+  { href: "/scrapers", label: "Scrapers", icon: Gauge, adminOnly: true },
+  { href: "/funnel", label: "Funnel", icon: Filter, adminOnly: true },
+  // companies by the pay-first score (company_score.py) and, its second tab, Best bets (2026-12-12: one menu item,
+  // "mix the Opportunity section and Best Bet sections so that the user can see")
+  { href: "/opportunities", label: "Opportunities", icon: Banknote, also: ["/best-bets"] },
   // Today's 10 and the Applied / Skip / Not eligible buttons
   { href: "/apply", label: "Apply", icon: Briefcase },
+  // 2026-12-12: the problem box as a page of its own, so nobody has to find the floating button
+  { href: "/report", label: "Report a problem", icon: MessageSquareWarning },
 ];
 
 // The order is the workflow: find companies (list or map) → the people at them →
@@ -35,8 +41,6 @@ const PRIMARY: NavLink[] = [
 const MORE: NavLink[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
   { href: "/companies", label: "Companies", icon: Building2 },
-  // roles by the odds of getting selected — India and Remote (confidence.py)
-  { href: "/best-bets", label: "Best bets", icon: Crosshair },
   { href: "/upskill", label: "Upskill", icon: GraduationCap },
   // The hand-picked list — a page of its own so it is never one filter among seven
   { href: "/lists/india-star", label: "★ India", icon: Star },
@@ -109,13 +113,15 @@ function QueueBadge({ count }: { count: ReviewCount | null }) {
 function useLinks() {
   const path = usePathname();
   const { publicInstance } = useAccess();
-  const links = LINKS.filter((l) => !(l.operatorOnly && publicInstance)).map((l) => ({
+  const isAdmin = useIsAdmin();
+  const links = LINKS.filter((l) => !(l.operatorOnly && publicInstance) && !(l.adminOnly && !isAdmin)).map((l) => ({
     ...l,
     primary: PRIMARY_HREFS.has(l.href),
     // /companies/12 belongs to the atlas, so the atlas tab stays lit there
     // a deeper link of its own ("/outreach/proposal") wins over its parent ("/outreach")
     active: path === l.href || (path.startsWith(l.href + "/") && !LINKS.some((o) => o.href.startsWith(l.href + "/") && path.startsWith(o.href)))
-      || (l.href === "/companies" && path.startsWith("/companies")),
+      || (l.href === "/companies" && path.startsWith("/companies"))
+      || (l.also ?? []).some((a) => path === a || path.startsWith(a + "/")),
   }));
   const primary = links.filter((l) => l.primary);
   const more = links.filter((l) => !l.primary);
