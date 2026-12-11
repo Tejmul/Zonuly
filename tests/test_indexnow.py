@@ -82,7 +82,18 @@ def test_a_failure_is_logged_and_returned_never_raised(monkeypatch):
     assert indexnow.submit(["https://zonuly.tejmul.in/jobs"])["status"] == [403]
 
 
+def test_the_key_is_read_through_secret_so_dotenv_counts(monkeypatch):
+    import jobhunter
+
+    monkeypatch.delenv("INDEXNOW_KEY", raising=False)
+    monkeypatch.setattr(jobhunter, "secret", lambda *names: KEY if names == ("INDEXNOW_KEY",) else "")
+    assert indexnow.key() == KEY
+
+
 def test_no_key_means_nothing_is_sent(monkeypatch, posts):
+    import jobhunter
+
+    monkeypatch.setattr(jobhunter, "_DOTENV_LOADED", True)      # the real .env must not refill it
     monkeypatch.delenv("INDEXNOW_KEY")
     assert indexnow.submit(["https://zonuly.tejmul.in/jobs"])["skipped"] == "INDEXNOW_KEY is not set"
     assert posts == []
