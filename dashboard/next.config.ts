@@ -11,13 +11,19 @@ import type { NextConfig } from "next";
    Vercel, nothing changes: the page talks to NEXT_PUBLIC_API_BASE or 127.0.0.1:8000. */
 const API_ORIGIN = (process.env.ZONULY_API_ORIGIN ?? "https://zonuly-api-50046893527.development.catalystappsail.in").replace(/\/+$/, "");
 const ON_VERCEL = process.env.VERCEL === "1";
+/* IndexNow (2026-12-12): /<key>.txt serves the key (app/indexnow.txt/route.ts). Only that exact path, so any other
+   /<something>.txt stays a 404. */
+const INDEXNOW_KEY = (process.env.INDEXNOW_KEY ?? "").trim();
 
 const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_API_PROXY: ON_VERCEL ? "/zapi" : "",
   },
   async rewrites() {
-    return [{ source: "/zapi/:path*", destination: `${API_ORIGIN}/:path*` }];
+    return [
+      { source: "/zapi/:path*", destination: `${API_ORIGIN}/:path*` },
+      ...(/^[A-Za-z0-9-]{8,128}$/.test(INDEXNOW_KEY) ? [{ source: `/${INDEXNOW_KEY}.txt`, destination: "/indexnow.txt" }] : []),
+    ];
   },
   /* Let Vercel's edge keep what the backend marks cacheable. The public API stamps its
      snapshot reads `s-maxage=600, stale-while-revalidate=604800` (jobhunter/snapshot_cache.py),
