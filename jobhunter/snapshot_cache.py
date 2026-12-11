@@ -41,7 +41,8 @@ log = logging.getLogger(__name__)
 
 #: live probes and per-request state — never answered from memory
 _SKIP = ("/api/health", "/api/tasks", "/api/research",
-         "/api/auth")  # per visitor: who is signed in is never one answer for everyone
+         "/api/auth",   # per visitor: who is signed in is never one answer for everyone
+         "/api/reports")  # 2026-12-12: each person's own problem reports
 
 #: browser keeps it briefly; the CDN keeps it longer and serves stale while it refetches
 CACHE_CONTROL = b"public, max-age=60, s-maxage=600, stale-while-revalidate=604800"

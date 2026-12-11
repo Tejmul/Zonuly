@@ -5,6 +5,7 @@ import { Rights } from "@/components/rights";
 import { Logo } from "@/components/logo";
 import { SignInGate } from "@/components/sign-in-gate";
 import { RouteTitle } from "@/components/route-title";
+import { ProblemBox } from "@/components/problem-box";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -26,6 +27,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </footer>
           </div>
         </div>
+        <ProblemBox />
       </SidebarState>
     </AccessProvider>
     </SignInGate>

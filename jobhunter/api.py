@@ -301,6 +301,8 @@ app.add_middleware(GZipMiddleware, minimum_size=2048)
 
 # Accounts: sign in with an emailed code or Google -> /api/auth/* (jobhunter/accounts)
 app.include_router(__import__("jobhunter.accounts.routes", fromlist=["router"]).router)
+# Problem box: signed-in users report a problem, the admin works it -> /api/reports/* (jobhunter/accounts/reports.py)
+app.include_router(__import__("jobhunter.accounts.report_routes", fromlist=["router"]).router)
 # Web research / data acquisition (Agent Reach backends) -> /api/research/*
 app.include_router(research_router)
 # Campaign start -> n8n webhook (the email automation lives there) -> /api/campaigns/*

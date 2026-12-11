@@ -74,6 +74,10 @@ _OPEN_WHEN_GATED = ("/api/overview",)
 #: 2026-12-11 (public job pages for search engines, jobhunter/public_jobs.py): roles and browse pages, no people
 _OPEN_PREFIX_WHEN_GATED = ("/api/public/",)
 
+#: 2026-12-12 (the problem box, jobhunter/accounts/reports.py): a signed-in user may write here — their own report.
+#: The routes check who is asking (and, under /admin, that it is an admin).
+_SIGNED_IN_WRITES = ("/api/reports",)
+
 #: Methods a visitor may use. Everything else mutates something.
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
@@ -182,6 +186,8 @@ def refusal(method: str, path: str, headers) -> tuple[int, str] | None:
         return None
     if AUTH_REQUIRED and not is_open_when_gated(method, path) and session_user(headers) is None:
         return 401, "Sign in to see this."
+    if path == _SIGNED_IN_WRITES[0] or path.startswith(tuple(f"{p}/" for p in _SIGNED_IN_WRITES)):
+        return None if session_user(headers) is not None else (401, "Sign in to send a report.")
     if method not in _READ_METHODS:
         return (
             403,

@@ -5,6 +5,7 @@
  *  would land on a dashboard of "Sign in to see this" errors.
  */
 
+import Link from "next/link";
 import { useEffect } from "react";
 import { loginHref, signOut, useMe } from "@/lib/auth";
 
@@ -24,7 +25,13 @@ export function AccountMenu() {
   if (!me?.user) return null;
   return (
     <div className="flex items-center gap-2 text-[12.5px]">
-      <span className="hidden max-w-[180px] truncate text-ink-3 md:inline" title={me.user.email}>{me.user.email}</span>
+      {me.user.admin ? (
+        <Link href="/admin/reports" className="rounded-md px-2 py-1.5 text-ink-2 hover:text-ink">Reports</Link>
+      ) : null}
+      <Link href="/profile" className="hidden max-w-[180px] truncate text-ink-3 hover:text-ink md:inline" title={`${me.user.email} · Profile`}>
+        {me.user.email}
+      </Link>
+      <Link href="/profile" className="rounded-md px-2 py-1.5 text-ink-2 hover:text-ink md:hidden">Profile</Link>
       <button type="button" onClick={() => void signOut()} className="rounded-md px-2 py-1.5 text-ink-2 hover:text-ink">
         Sign out
       </button>

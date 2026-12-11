@@ -111,7 +111,10 @@ def me(request: Request):
     session = access.session_user(request.headers)
     user = None
     if session and session.get("uid") != "internal":
-        user = {"id": session["uid"], "email": session["email"]}
+        from jobhunter.accounts import reports
+
+        user = {"id": session["uid"], "email": session["email"],
+                "admin": reports.is_admin({"email": str(session["email"])})}
     return {
         "auth_required": access.AUTH_REQUIRED,
         "user": user,
@@ -261,3 +264,48 @@ def google_callback(request: Request, code: str | None = None, state: str | None
     _set_session(response, user)
     response.delete_cookie(OAUTH_COOKIE, path="/")
     return response
+
+
+# ------------------------------------------------------------------ the profile (2026-12-12, with the problem box)
+
+class ProfileBody(BaseModel):
+    name: str
+
+
+def _signed_in(request: Request) -> str:
+    session = access.session_user(request.headers)
+    if not session or session.get("uid") == "internal":
+        raise HTTPException(401, "Sign in to see your profile.")
+    return str(session["email"])
+
+
+@router.get("/profile")
+def profile(request: Request):
+    """GET /api/auth/profile — the signed-in user's own account: name, email, how they sign in, member since."""
+    email = _signed_in(request)
+    try:
+        p = get_store().get_user(email, request=request)
+    except StoreError as e:
+        raise HTTPException(503, "Your profile can't be reached right now, please try again in a minute.") from e
+    return p or {"email": email, "name": None, "provider": None, "created_at": None}
+
+
+@router.patch("/profile")
+def set_profile(body: ProfileBody, request: Request):
+    """PATCH /api/auth/profile — set the name on the account."""
+    from jobhunter.accounts import reports
+
+    email = _signed_in(request)
+    try:
+        name = reports.clean_name(body.name)
+    except reports.ReportError as e:
+        raise HTTPException(422, str(e)) from e
+    if not name:
+        raise HTTPException(422, "Type your name.")
+    try:
+        p = get_store().set_name(email, name, request=request)
+    except StoreError as e:
+        raise HTTPException(503, "Your profile can't be saved right now, please try again in a minute.") from e
+    if p is None:
+        raise HTTPException(404, "No account for this sign-in.")
+    return p

@@ -11,7 +11,7 @@ import { API_BASE, api, useApi } from "@/lib/api";
 
 export type Me = {
   auth_required: boolean;
-  user: { id: string; email: string } | null;
+  user: { id: string; email: string; admin?: boolean } | null;
   methods: { email: boolean; google: boolean };
   turnstile_site_key: string | null;
 };
