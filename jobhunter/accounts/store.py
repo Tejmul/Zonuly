@@ -84,6 +84,8 @@ def _profile(row: dict) -> dict:
         "name": row.get("name") or None,
         "provider": row.get("provider") or None,
         "created_at": row.get("created_at") or row.get("CREATEDTIME") or None,
+        # the stored picture's file id (reports.get_store), or None: the page shows the initial instead
+        "avatar": str(row["avatar"]) if row.get("avatar") else None,
     }
 
 
@@ -107,6 +109,9 @@ class SqliteStore:
                 " name text, provider text, google_sub text,"
                 " created_at text not null, last_login_at text, login_count integer not null default 0)"
             )
+            # 2026-12-12: a profile picture (the file id), added to an older file in place
+            if "avatar" not in {r[1] for r in con.execute("pragma table_info(users)")}:
+                con.execute("alter table users add column avatar text")
 
     # ZONULY ▸ sign-in · auth ▸ api · sign-in · accounts ▸ store.SqliteStore._connect(): Open a SQLite connection to the accounts file with dict-like rows.
     def _connect(self) -> sqlite3.Connection:
@@ -150,6 +155,12 @@ class SqliteStore:
         """Set the account's name (the profile page, or the problem box asking once)."""
         with self._lock, self._connect() as con:
             con.execute("update users set name = ? where email = ?", (name, email))
+        return self.get_user(email)
+
+    def set_avatar(self, email: str, file_id: str, request=None) -> dict | None:
+        """Set the account's profile picture (a file id in the reports store)."""
+        with self._lock, self._connect() as con:
+            con.execute("update users set avatar = ? where email = ?", (file_id, email))
         return self.get_user(email)
 
     # ZONULY ▸ sign-in · auth ▸ api · sign-in · accounts ▸ store.SqliteStore.count(): Return the number of user accounts in the local SQLite store.
@@ -274,6 +285,14 @@ class CatalystStore:
         self._call(request, "PATCH", f"/table/{TABLE}/row", json=[{"ROWID": row["ROWID"], "name": name}])
         return _profile({**row, "name": name})
 
+    def set_avatar(self, email: str, file_id: str, request=None) -> dict | None:
+        """Set the profile picture in ZonulyUsers (its `avatar` column, Var Char)."""
+        row = self._find(request, email)
+        if row is None:
+            return None
+        self._call(request, "PATCH", f"/table/{TABLE}/row", json=[{"ROWID": row["ROWID"], "avatar": file_id}])
+        return _profile({**row, "avatar": file_id})
+
     # ZONULY ▸ sign-in · auth · deployment · snapshot ▸ api · sign-in · accounts ▸ store.CatalystStore.count(): Return the number of user rows in the Catalyst Data Store table (ZCQL COUNT query).
     def count(self, request=None) -> int:
         """Return the number of user rows in the Catalyst Data Store table (ZCQL COUNT query)."""
@@ -310,6 +329,10 @@ class AccountStore(Protocol):
 
     def set_name(self, email: str, name: str, request=None) -> dict | None:
         """Set the account's name and return its profile (interface method)."""
+        ...
+
+    def set_avatar(self, email: str, file_id: str, request=None) -> dict | None:
+        """Set the account's profile picture and return its profile (interface method)."""
         ...
 
     # ZONULY ▸ sign-in · auth ▸ api · sign-in · accounts ▸ store.AccountStore.count(): Return how many accounts the store holds (interface method).

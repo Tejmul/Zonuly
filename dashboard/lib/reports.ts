@@ -38,7 +38,13 @@ export type AdminReport = Report & {
   admin_mailed: boolean | null;
 };
 
-export type Profile = { email: string; name: string | null; provider: string | null; created_at: string | null };
+export type Profile = {
+  email: string;
+  name: string | null;
+  provider: string | null;
+  created_at: string | null;
+  avatar: string | null;     // the picture's id; it changes with each new picture, so it also busts the cache
+};
 
 export const MAX_IMAGES = 3;
 
@@ -58,12 +64,20 @@ export function saveName(name: string) {
   return api.patch<Profile>("/api/auth/profile", { name });
 }
 
+export function saveAvatar(image: string) {
+  return api.put<Profile>("/api/auth/avatar", { image });
+}
+
+export function avatarUrl(id: string) {
+  return `${API_BASE}/api/auth/avatar?v=${encodeURIComponent(id)}`;
+}
+
 /** A screenshot made small enough to send: at most 1600 px on its longest side, JPEG. A phone or retina
  *  screenshot of several MB becomes ~100–400 KB; the server refuses anything over 1.5 MB. */
-export async function shrink(file: Blob): Promise<string> {
+export async function shrink(file: Blob, maxEdge = 1600): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("That file isn't an image.");
   const bitmap = await createImageBitmap(file);
-  for (const [edge, quality] of [[1600, 0.85], [1280, 0.7], [1000, 0.6]] as const) {
+  for (const [edge, quality] of [[maxEdge, 0.85], [maxEdge * 0.8, 0.7], [maxEdge * 0.625, 0.6]] as const) {
     const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bitmap.width * scale);

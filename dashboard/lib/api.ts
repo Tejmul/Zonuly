@@ -879,8 +879,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     // The session ended (or never began) while a page was open: send the visitor to sign in
     // rather than leave them on a page of errors. Not for the sign-in calls themselves.
+    // The problem box handles its own 401: it keeps the report and offers to sign in (components/problem-box.tsx).
     if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/")
-        && window.location.pathname !== "/login") {
+        && path !== "/api/reports" && window.location.pathname !== "/login") {
       window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
     }
     throw new ApiError(String(detail), res.status);
@@ -894,6 +895,8 @@ export const api = {
     request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined }),
   patch: <T,>(path: string, body: unknown) =>
     request<T>(path, { method: "PATCH", body: JSON.stringify(body) }),
+  put: <T,>(path: string, body: unknown) =>
+    request<T>(path, { method: "PUT", body: JSON.stringify(body) }),
 };
 
 /* ---------------------------------------------------------------- hooks */
