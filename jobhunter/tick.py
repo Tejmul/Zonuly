@@ -255,6 +255,7 @@ STEP_KIND = {
                      "complete", "company_score"), "score"),
     "applied_people": "scrape",
     "fresh_publish": "export",
+    "indexnow": "export",
 }
 
 
@@ -774,8 +775,10 @@ def run_free(budget_s: int | None = None) -> dict:
 
     _step(s, "complete", _complete)
     # 2026-12-11: what this tick found goes live on the public instance within minutes, not at tomorrow's snapshot
-    from jobhunter import fresh_publish
+    from jobhunter import fresh_publish, indexnow
 
+    # 2026-12-12: search engines hear of the roles an earlier push carried, once that push has had time to go live
+    _step(s, "indexnow", indexnow.tick)
     _step(s, "fresh_publish", fresh_publish.publish)
     if PAID_HOURLY and PAID_STEPS and time.time() - t0 < budget_s + 600:
         s["paid_slice"] = run_paid(hourly=True)

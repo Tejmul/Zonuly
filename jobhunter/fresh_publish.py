@@ -56,6 +56,9 @@ VERSION = 1
 #: settings: when the snapshot now on GitHub was cut (written by snapshot_publish); the last file pushed (its hash)
 SINCE_KEY = "fresh:snapshot_built_at"
 PUSHED_KEY = "fresh:pushed_hash"
+#: the published_at of the last file pushed: everything changed up to then is on its way to the public instance
+#: (jobhunter/indexnow.py tells search engines about it once it has had time to arrive)
+PUSHED_AT_KEY = "fresh:pushed_at"
 #: on the public instance: the published_at of the last file applied
 APPLIED_KEY = "fresh:applied_at"
 
@@ -185,6 +188,7 @@ def publish(now: datetime | None = None) -> dict:
         if out.get("pushed"):
             with get_session() as s:
                 set_setting(s, PUSHED_KEY, h)
+                set_setting(s, PUSHED_AT_KEY, data["published_at"])
                 s.commit()
     except Exception as e:  # noqa: BLE001 — the tick goes on; the next tick tries again
         log.exception("fresh publish failed")
