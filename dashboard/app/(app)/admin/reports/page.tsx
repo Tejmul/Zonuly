@@ -104,6 +104,11 @@ function Card({ r, onChange }: { r: AdminReport; onChange: () => void }) {
           ))}
         </div>
       ) : null}
+      {!r.images && r.screenshots_emailed ? (
+        <p className="mt-2 text-[12px] text-ink-3">
+          {r.screenshots_emailed} screenshot{r.screenshots_emailed === 1 ? "" : "s"} — attached to the new-report email (the file store refused them).
+        </p>
+      ) : null}
       <div className="mt-3 space-y-2 border-t border-line pt-3">
         <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000}
           placeholder="Note for the user (optional, goes in the resolved email)" className="text-[13px]" />

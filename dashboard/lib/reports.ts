@@ -37,6 +37,7 @@ export type AdminReport = Report & {
   emailed_at: string | null;
   mail_error: string | null;
   admin_mailed: boolean | null;
+  screenshots_emailed: number;   // screenshots the file store refused: they are only in the new-report email
 };
 
 export type Profile = {
