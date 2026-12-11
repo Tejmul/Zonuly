@@ -63,6 +63,8 @@ CLEARED = (
     "contact_evidence",   # 2026-12-07 (P10.5): per-person evidence snippets — the operator's
     "contact_identity",   # 2026-12-07 (P10.5): logins and addresses that name one human — never public
     "people_search",      # 2026-12-07 (P10.4): which company each people source searched, and when
+    "kg_fts",             # 2026-12-11: the graph's full-text index (~25 MB), read only by `kg search` on his machine —
+                          # no public page asks it; the room is what fresh.json.gz writes new jobs into
 )
 
 
@@ -203,6 +205,10 @@ def slim(con: sqlite3.Connection, existing: set[str]) -> dict:
     if "companydecision" in existing:
         cur = con.execute("update companydecision set why = null where why is not null")
         out["decision_why_dropped"] = cur.rowcount
+    # 2026-12-11: when this machine may retry each enrichment step on a company — the operator's, never shown
+    if "company" in existing and "retry_state" in {r[1] for r in con.execute("pragma table_info(company)")}:
+        cur = con.execute("update company set retry_state = null where retry_state is not null")
+        out["retry_state_dropped"] = cur.rowcount
     compacted = 0
     for table, column in _JSON_COLUMNS:
         if table not in existing:

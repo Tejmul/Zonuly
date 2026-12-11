@@ -1206,7 +1206,7 @@ fresh_publish:
   max_jobs: 4000          # newest first, per file
   max_companies: 3000
   fallback_hours: 48      # how far back, before the first snapshot is marked
-  min_free_mb: 20         # the public /tmp is small: room left after the rows, or the file waits
+  min_free_mb: 10         # the public /tmp (246 MB) is small: room left after the rows, or the file waits
 # 2026-12-09 (jobhunter/visa_route.py): which roles abroad he could move for. A role has a route when its posting offers
 # visa sponsorship (any country), or when it is in one of open_countries — where an employer hires a non-EU engineer
 # without a lottery or a sponsor licence (Germany: EU Blue Card / skilled-worker visa). The UK and the Netherlands need

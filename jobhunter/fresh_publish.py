@@ -50,7 +50,7 @@ MAX_COMPANIES = int(_F.get("max_companies", 3000))
 #: when no snapshot has been published from this machine yet: this far back
 FALLBACK_HOURS = int(_F.get("fallback_hours", 48))
 #: the public /tmp is small (it shares the instance's memory): apply only with this much room left after the rows
-MIN_FREE_MB = int(_F.get("min_free_mb", 20))
+MIN_FREE_MB = int(_F.get("min_free_mb", 10))
 PATH = ROOT / "data" / "public" / ASSET
 VERSION = 1
 #: settings: when the snapshot now on GitHub was cut (written by snapshot_publish); the last file pushed (its hash)
@@ -88,8 +88,11 @@ def public_job(row: dict) -> dict:
 
 
 def public_company(row: dict) -> dict:
-    """A company row as the snapshot carries it: every address masked."""
-    return {k: mask(v) for k, v in row.items()}
+    """A company row as the snapshot carries it: every address masked, no retry_state."""
+    out = {k: mask(v) for k, v in row.items()}
+    if "retry_state" in out:
+        out["retry_state"] = None
+    return out
 
 
 # ------------------------------------------------------------------ writing (his machine)
@@ -253,7 +256,8 @@ def apply(data: dict, db_path: Path | None = None) -> dict:
     if last and pub <= last:
         return {"applied": False, "why": "already applied"}
     path = db_path or DB_PATH
-    need = len(json.dumps(data, default=str)) * 3 / 1_048_576 + MIN_FREE_MB
+    # the rows themselves plus the write-ahead log of them, and the floor left for the instance's own work
+    need = len(json.dumps(data, default=str)) * 2 / 1_048_576 + MIN_FREE_MB
     free = shutil.disk_usage(path.parent).free / 1_048_576
     if free < need:
         return {"applied": False, "why": f"{free:.0f} MB free, {need:.0f} MB needed"}
