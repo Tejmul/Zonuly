@@ -273,9 +273,28 @@ def apply(data: dict, db_path: Path | None = None) -> dict:
     return out
 
 
+#: the last apply_latest result on this instance, for /api/health
+_LAST: dict = {}
+
+
 def apply_latest() -> dict:
     data = fetch()
-    return apply(data) if data is not None else {"applied": False, "why": "no file"}
+    out = apply(data) if data is not None else {"applied": False, "why": "no file"}
+    _LAST.clear()
+    _LAST.update(out, checked_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return out
 
 
-__all__ = ["publish", "mark_snapshot", "apply", "apply_latest", "public_job", "stand_in", "mask"]
+def status() -> dict:
+    """For /api/health: on the public instance, the published_at of the last file applied and the last check;
+    on his machine, what the next file adds to."""
+    from jobhunter import access
+    from jobhunter.db import get_session, get_setting
+
+    with get_session() as s:
+        if access.PUBLIC:
+            return {"applied_at": get_setting(s, APPLIED_KEY) or None, "last_check": dict(_LAST) or None}
+        return {"since": get_setting(s, SINCE_KEY) or None, "pushed": get_setting(s, PUSHED_KEY) or None}
+
+
+__all__ = ["publish", "mark_snapshot", "apply", "apply_latest", "status", "public_job", "stand_in", "mask"]

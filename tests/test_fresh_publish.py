@@ -154,3 +154,16 @@ def test_invalidate_empties_the_response_cache():
     assert cache.store
     snapshot_cache.invalidate()
     assert cache.epoch != snapshot_cache._EPOCH          # cleared on its next request (see __call__)
+
+
+def test_health_says_what_was_applied(dbfile, monkeypatch):
+    from jobhunter import access
+
+    monkeypatch.setattr(access, "PUBLIC", True)
+    monkeypatch.setattr(snapshot, "read_meta", lambda: {"built_at": T0.isoformat()})
+    data = _file(T0 + timedelta(hours=1), [_row(2)])
+    monkeypatch.setattr(fp, "fetch", lambda: data)
+    monkeypatch.setattr(db, "DB_PATH", dbfile)
+    assert fp.apply_latest()["applied"]
+    st = fp.status()
+    assert st["applied_at"] == (T0 + timedelta(hours=1)).isoformat() and st["last_check"]["jobs"] == 1
