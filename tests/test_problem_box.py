@@ -265,3 +265,21 @@ def test_a_user_never_sees_the_stores_own_error(monkeypatch):
     assert r.status_code == 503
     assert r.json()["detail"] == "Sorry, we couldn't send your report just now. Please try again in a minute."
     assert "Data Store" not in r.text and "404" not in r.text
+
+
+def test_screenshots_always_ride_on_the_admin_email_and_a_refused_upload_keeps_the_report(_clean):
+    r = _report(_client("ann@example.com"))
+    assert r.status_code == 201 and _clean[0][3]["attachments"][0][2] == "screenshot-1.png"
+
+    class FileStoreGone(reports.SqliteReports):
+        def put_image(self, data, mime, request=None):
+            raise store.StoreError("File Store POST /folder/1/file -> HTTP 410: deprecated")
+
+    st = reports.get_store()
+    reports.set_store(FileStoreGone(st.path, st.files))
+    _clean.clear()
+    r = _report(_client("ann@example.com"))
+    assert r.status_code == 201 and r.json().get("saved") is not False and r.json()["images"] == 0
+    assert _clean[0][3]["attachments"][0][1] == "image/png" and "Screenshots (attached): 1" in _clean[0][2]
+    listed = _client(ADMIN).get("/api/reports/admin").json()["reports"][0]
+    assert listed["screenshots_emailed"] == 1 and listed["images"] == 0

@@ -323,7 +323,8 @@ def for_user(rec: dict) -> dict:
 def for_admin(rec: dict) -> dict:
     return for_user(rec) | {"email": rec.get("email"), "name": rec.get("name"), "user_agent": rec.get("user_agent"),
                             "working_at": rec.get("working_at"), "emailed_at": rec.get("emailed_at"),
-                            "mail_error": rec.get("mail_error"), "admin_mailed": rec.get("admin_mailed")}
+                            "mail_error": rec.get("mail_error"), "admin_mailed": rec.get("admin_mailed"),
+                            "screenshots_emailed": rec.get("screenshots_emailed") or 0}
 
 
 # ------------------------------------------------------------------ the mail
@@ -349,10 +350,11 @@ def admin_mail(rec: dict) -> tuple[str, str, str]:
     who = f"{rec['name']} <{rec['email']}>" if rec.get("name") else rec["email"]
     link = f"{site()}/admin/reports#r{rec['id']}"
     subject = f"[ZoNuLy] {kind} #{rec['id']}: {first_line}"
-    text = (f"{kind} from {who}\nPage: {rec.get('page') or '—'}\nScreenshots: {len(rec.get('files') or [])}\n\n"
+    shots = len(rec.get("files") or []) or rec.get("screenshots_emailed") or 0
+    text = (f"{kind} from {who}\nPage: {rec.get('page') or '—'}\nScreenshots (attached): {shots}\n\n"
             f"{rec.get('message')}\n\nOpen it: {link}\n")
     body = (f"<p><b>{html.escape(kind)}</b> from {html.escape(who)}<br>Page: {html.escape(rec.get('page') or '—')}"
-            f"<br>Screenshots: {len(rec.get('files') or [])}</p>{_quote(rec.get('message') or '')}"
+            f"<br>Screenshots (attached): {shots}</p>{_quote(rec.get('message') or '')}"
             f"<p><a href=\"{link}\">Open it on the admin page</a></p>")
     return subject, text, _page(body)
 
@@ -403,6 +405,12 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
            "user_agent": (user_agent or "")[:200] or None}
     try:
         rec["files"] = [{"id": st.put_image(data, mime, request=request), "mime": mime} for data, mime in images]
+    except StoreError as e:
+        # 2026-12-12: Catalyst File Store reached its end of life on 2026-10-31 and may refuse uploads. The report is
+        # kept without stored screenshots; they reach the admins attached to the new-report email either way.
+        log.warning("reports: screenshots not stored (%s); they go by email", e)
+        rec["files"], rec["screenshots_emailed"] = [], len(images)
+    try:
         rec["id"] = st.insert(rec, request=request)
     except StoreError as e:
         # 2026-12-12: the Data Store table was not there yet and a user saw Catalyst's error. A report is never lost:
@@ -412,7 +420,7 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
     sent = []
     for to in sorted(admins()):
         try:
-            _send(to, admin_mail(rec), request, reply_to=rec["email"])
+            _send(to, admin_mail(rec), request, reply_to=rec["email"], attachments=_attachments(images))
             sent.append(to)
         except Exception as e:  # noqa: BLE001 — the report is kept; the admin page shows it anyway
             log.warning("reports: admin note for #%s not sent: %s", rec["id"], e)
@@ -424,6 +432,11 @@ def create(user: dict, body: dict, request=None, user_agent: str | None = None) 
             log.warning("reports: admin_mailed not recorded: %s", e)
     log.info("reports: #%s %s from %s, %d screenshot(s)", rec["id"], kind, user["email"], len(rec["files"]))
     return for_user(rec)
+
+
+def _attachments(images: list[tuple[bytes, str]]) -> list[tuple[bytes, str, str]]:
+    """The screenshots as email attachments: the admin always has them, whatever the file store does."""
+    return [(data, mime, f"screenshot-{i + 1}.{_EXT[mime]}") for i, (data, mime) in enumerate(images)]
 
 
 def _by_email(rec: dict, images: list[tuple[bytes, str]], request) -> dict:
@@ -440,7 +453,7 @@ def _by_email(rec: dict, images: list[tuple[bytes, str]], request) -> dict:
     body = _page(f"<p><b>{html.escape(why)}</b></p><p>{html.escape(kind)} from {html.escape(who)}<br>Page: "
                  f"{html.escape(rec.get('page') or '—')}<br>Screenshots attached: {len(images)}</p>"
                  + _quote(rec.get("message") or ""))
-    attachments = [(data, mime, f"screenshot-{i + 1}.{_EXT[mime]}") for i, (data, mime) in enumerate(images)]
+    attachments = _attachments(images)
     sent = 0
     for to in sorted(admins()):
         try:
