@@ -885,10 +885,13 @@ def run_paid(hourly: bool = False) -> dict:
 
 # ZONULY ▸ enrichment · scheduler · tick ▸ orchestration · scheduler ▸ tick._count(): Summarise enrichment results: companies, described, story, funding and error counts.
 def _count(res: list[dict]) -> dict:
-    """Summarise enrichment results: companies, described, story, funding and error counts."""
+    """Summarise enrichment results: companies, described, story, funding, misses and error counts.
+    A miss ("miss": True — the search found nothing about the company) is an answer, not an error (2026-12-11:
+    health read 99% of facts runs as failing on misses alone)."""
     return {"companies": len(res), "described": sum(1 for r in res if r.get("description")),
             "story": sum(1 for r in res if r.get("story")), "funding": sum(1 for r in res if r.get("funding")),
-            "errors": sum(1 for r in res if r.get("error"))}
+            "missed": sum(1 for r in res if r.get("error") and r.get("miss")),
+            "errors": sum(1 for r in res if r.get("error") and not r.get("miss"))}
 
 
 # ZONULY ▸ scheduler · tick · knowledge graph ▸ orchestration · scheduler ▸ tick._kg_sync(): Tick step: sync the knowledge graph data layer and rewrite BRIEF.md.

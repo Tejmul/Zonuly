@@ -629,6 +629,19 @@ def pending(limit: int | None = 40, *, list_key: str | None = None, force: bool 
     return ids[:limit] if limit else ids
 
 
+#: 2026-12-11: answers about a company, not failures of the scraper — the site has no careers page, or we have no
+#: site for it yet. Counted in "missed", which health does not read as errors (it read 95% of runs as failing).
+MISSES = ("no careers page found", "no website on file")
+#: the free model's daily cap: the page waits for tomorrow (retryable backoff), nothing broke
+DEFERRED = ("model budget",)
+
+
+def outcome(error: str) -> str:
+    """Which tally a company's error goes in: "missed" (an answer), "deferred" (a cap) or "failed" (ours)."""
+    key = (error or "").split(":")[0].strip()
+    return "missed" if key in MISSES else "deferred" if key in DEFERRED else "failed"
+
+
 # ZONULY ▸ enrichment ▸ enrichment · careers pages and open roles ▸ careers.run(): The careers pass over `pending(...)`. Each company commits on its own.
 def run(limit: int | None = 40, *, list_key: str | None = None, force: bool = False,
         company_ids: list[int] | None = None, concurrency: int = 4, use_search: bool = True,
@@ -636,7 +649,8 @@ def run(limit: int | None = 40, *, list_key: str | None = None, force: bool = Fa
     """The careers pass over `pending(...)`. Each company commits on its own."""
     ids = pending(limit, list_key=list_key, force=force, company_ids=company_ids)
     out: dict = {"companies": len(ids), "careers_found": 0, "with_roles": 0, "roles_found": 0,
-                 "roles_inserted": 0, "ats": {}, "via": {}, "failed": {}, "lines": []}
+                 "roles_inserted": 0, "ats": {}, "via": {}, "failed": {}, "missed": {}, "deferred": {},
+                 "lines": []}
 
     # ZONULY ▸ scraping · enrichment ▸ enrichment · careers pages and open roles ▸ careers.run.one(): Run the careers scrape for one company; log and return an error dict instead of raising.
     def one(cid: int) -> dict:
@@ -661,9 +675,10 @@ def run(limit: int | None = 40, *, list_key: str | None = None, force: bool = Fa
                 out["roles_inserted"] += r.get("inserted", 0)
             if r.get("error"):
                 key = r["error"].split(":")[0][:40]
-                out["failed"][key] = out["failed"].get(key, 0) + 1
+                bucket = out[outcome(r["error"])]
+                bucket[key] = bucket.get(key, 0) + 1
     log.info("careers pass: %s", {k: v for k, v in out.items() if k != "lines"})
     return out
 
 
-__all__ = ["discover", "roles_from_text", "run_company", "run", "pending", "Find"]
+__all__ = ["discover", "roles_from_text", "run_company", "run", "pending", "Find", "outcome"]
