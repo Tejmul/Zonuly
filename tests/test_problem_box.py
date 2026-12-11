@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -65,7 +66,8 @@ def test_a_report_is_kept_with_its_screenshot_and_the_admin_is_mailed(_clean):
     assert r.headers["cache-control"] == "no-store"
     to, subject, text, kw = _clean[0]
     assert to == ADMIN and subject.startswith("[ZoNuLy] Problem #") and "Ann Lee <ann@example.com>" in text
-    assert kw["reply_to"] == "ann@example.com"
+    # 2026-12-12: no Reply-To (a reply would write to the user from the admin's own inbox); a Mark resolved button
+    assert "reply_to" not in kw and f"Mark resolved: https://zonuly.tejmul.in/admin/reports#r{out['id']}" in text
     # the name asked once is kept on the profile
     assert store.get_store().get_user("ann@example.com")["name"] == "Ann Lee"
     img = ann.get(f"/api/reports/{out['id']}/images/0")
@@ -163,35 +165,80 @@ def test_reports_are_never_cached():
     assert "/api/reports" in snapshot_cache._SKIP
 
 
-def test_the_catalyst_store_makes_the_documented_calls(monkeypatch):
+class _Req:
+    headers = {"X-ZC-Environment": "Development"}
+
+
+def _fake_catalyst(monkeypatch, meter_rows=None):
+    """The Data Store / File Store admin API and Stratus, as the SDK calls them (zcatalyst_sdk 1.6.0)."""
     calls: list = []
+    http: list = []
+    objects: dict = {}
 
     class Resp:
-        content = b"\x89PNG..."
+        content = b"\x89PNG-from-file-store"
 
     def call(self, request, method, path, *, accept="", raw=False, **kw):
         calls.append((method, path, kw))
         if path == "/folder":
             return {"data": [{"id": 11, "folder_name": "Other"}, {"id": 42, "folder_name": "ZonulyReports"}]}
-        if path.endswith("/file") and method == "POST":
-            return {"data": {"id": 9001, "file_name": kw["data"]["file_name"]}}
+        if path == "/bucket/signature":
+            return {"data": {"signature": "stsPolicy=pol%3D&stsSignature=sig", "expiry_time": 4102444800000}}
         if raw:
             return Resp()
         if path.endswith("/row") and method == "POST":
             return {"data": [{"ROWID": "555"}]}
         if path == "/query":
+            q = kw["json"]["query"]
+            if "meter:stratus:" in q:
+                return {"data": [{"ZonulyReports": r} for r in (meter_rows or [])]}
             return {"data": [{"ZonulyReports": {"ROWID": "555", "user_email": "ann@example.com", "status": "working",
                                                 "data": '{"kind": "problem", "message": "m", "files": []}',
-                                                "CREATEDTIME": "2026-12-12 10:00:00"}}]}
+                                                "CREATEDTIME": "2026-12-12 10:00:00"}},
+                             {"ZonulyReports": {"ROWID": "1", "user_email": "meter:stratus:2026-12", "status": "meter",
+                                                "data": '{"uploads": 3}'}}]}
         return {"data": []}
 
+    def request(method, url, params=None, content=None, headers=None, timeout=None):
+        http.append((method, url, params, headers))
+        key = url.rsplit("/", 1)[1]
+        if method == "PUT":
+            objects[key] = content
+            return httpx.Response(200, request=httpx.Request(method, url))
+        if key in objects:
+            return httpx.Response(200, content=objects[key], request=httpx.Request(method, url))
+        return httpx.Response(404, json={"error": "key_not_found"}, request=httpx.Request(method, url))
+
     monkeypatch.setattr(store.CatalystStore, "_call", call)
+    monkeypatch.setattr(reports.httpx, "request", request)
+    monkeypatch.delenv("X_ZOHO_STRATUS_RESOURCE_SUFFIX", raising=False)
+    monkeypatch.setattr(reports, "BUCKET", "zonuly-reports")
+    return calls, http
+
+
+def test_the_catalyst_store_makes_the_documented_calls(monkeypatch):
+    """2026-12-12 ("shift that to Stratus so that we don't take a risk"): screenshots go to Stratus the way the SDK
+    does it as admin — a bucket signature, then PUT/GET {bucket}-development.zohostratus.in/_signed/{key}."""
+    calls, http = _fake_catalyst(monkeypatch)
     c = reports.CatalystReports()
-    fid = c.put_image(b"\x89PNG", "image/png", request=object())
-    assert fid == "9001" and calls[1][:2] == ("POST", "/folder/42/file")
-    assert set(calls[1][2]["files"]["code"][1:]) == {b"\x89PNG", "image/png"}
-    assert c.read_image("9001", request=object()) == b"\x89PNG..."
+    req = _Req()
+    key = c.put_image(b"\x89PNG", "image/png", request=req)
+    assert reports._KEY.fullmatch(key)
+    # counted on this month's meter row before the upload
+    assert calls[0][1] == "/query" and "meter:stratus:" in calls[0][2]["json"]["query"]
+    assert calls[1][:2] == ("POST", "/table/ZonulyReports/row") and calls[1][2]["json"][0]["status"] == "meter"
+    assert ("POST", "/bucket/signature") == calls[2][:2] and calls[2][2]["params"] == {"bucket_name": "zonuly-reports"}
+    method, url, params, headers = http[0]
+    assert method == "PUT" and url == f"https://zonuly-reports-development.zohostratus.in/_signed/{key}"
+    assert params == {"stsPolicy": "pol=", "stsSignature": "sig"} and headers["Content-Type"] == "image/png"
+    assert c.read_image(key, request=req) == b"\x89PNG"
+    assert http[-1][:2] == ("GET", f"https://zonuly-reports-development.zohostratus.in/_signed/{key}")
+    assert sum(1 for x in calls if x[1] == "/bucket/signature") == 1          # the signature is reused until it expires
+    # screenshots stored before the move are still read from File Store
+    assert c.read_image("9001", request=req) == b"\x89PNG-from-file-store"
     assert calls[-1][1] == "/folder/42/file/9001/download"
+    with pytest.raises(store.StoreError):
+        c.read_image("../etc/passwd", request=req)
     assert c.insert({"email": "ann@example.com", "status": "new", "kind": "problem"}, request=object()) == "555"
     row = calls[-1][2]["json"][0]
     assert row["user_email"] == "ann@example.com" and row["status"] == "new" and '"kind": "problem"' in row["data"]
@@ -201,6 +248,25 @@ def test_the_catalyst_store_makes_the_documented_calls(monkeypatch):
     c.list("o'neil@example.com", request=object())
     assert "user_email = 'o''neil@example.com'" in calls[-1][2]["json"]["query"]
     assert c.get("1 OR 1=1", request=object()) is None
+    # the meter row is bookkeeping, never a report
+    assert [r["id"] for r in c.list(None, request=object())] == ["555"]
+
+
+def test_stratus_uploads_stop_before_the_free_tier_ends(monkeypatch):
+    """Budget $0: past STRATUS_MONTHLY_UPLOADS (under the 1,000 free) an upload is refused before it is made."""
+    calls, http = _fake_catalyst(monkeypatch, meter_rows=[
+        {"ROWID": "7", "user_email": "meter:stratus:2026-12", "status": "meter", "data": '{"uploads": 41}'}])
+    c = reports.CatalystReports()
+    c.put_image(b"\x89PNG", "image/png", request=_Req())
+    patch = next(x for x in calls if x[0] == "PATCH")
+    assert patch[2]["json"] == [{"ROWID": "7", "data": '{"uploads": 42}'}]
+    calls2, http2 = _fake_catalyst(monkeypatch, meter_rows=[
+        {"ROWID": "7", "user_email": "meter:stratus:2026-12", "status": "meter",
+         "data": f'{{"uploads": {reports.STRATUS_MONTHLY_UPLOADS}}}'}])
+    with pytest.raises(store.StoreError, match="free-tier guard"):
+        reports.CatalystReports().put_image(b"\x89PNG", "image/png", request=_Req())
+    assert not http2 and not any(x[0] == "PATCH" for x in calls2)
+    assert reports.STRATUS_MONTHLY_UPLOADS < 1000
 
 
 def test_a_returning_user_stays_signed_in_their_session_is_renewed():
@@ -250,7 +316,7 @@ def test_without_the_table_a_report_still_reaches_the_admin_by_email_with_its_sc
     to, subject, text, kw = _clean[0]
     assert to == ADMIN and "(by email, not saved)" in subject and "ZonulyReports table" in text
     assert kw["attachments"][0][1] == "image/png" and kw["attachments"][0][2] == "screenshot-1.png"
-    assert kw["reply_to"] == "ann@example.com"
+    assert "reply_to" not in kw
 
 
 def test_a_user_never_sees_the_stores_own_error(monkeypatch):
@@ -271,12 +337,12 @@ def test_screenshots_always_ride_on_the_admin_email_and_a_refused_upload_keeps_t
     r = _report(_client("ann@example.com"))
     assert r.status_code == 201 and _clean[0][3]["attachments"][0][2] == "screenshot-1.png"
 
-    class FileStoreGone(reports.SqliteReports):
+    class StorageRefused(reports.SqliteReports):
         def put_image(self, data, mime, request=None):
-            raise store.StoreError("File Store POST /folder/1/file -> HTTP 410: deprecated")
+            raise store.StoreError("Stratus: 900 uploads this month, the free-tier guard is 900")
 
     st = reports.get_store()
-    reports.set_store(FileStoreGone(st.path, st.files))
+    reports.set_store(StorageRefused(st.path, st.files))
     _clean.clear()
     r = _report(_client("ann@example.com"))
     assert r.status_code == 201 and r.json().get("saved") is not False and r.json()["images"] == 0
