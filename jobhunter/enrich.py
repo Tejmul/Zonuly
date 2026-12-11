@@ -521,7 +521,9 @@ def facts_from_search(company_id: int, *, fresh: bool = False, keyless: bool = F
         best = next((r for r in results if stem and stem in "".join(ch for ch in (r.get("title") or "").lower() if ch.isalnum())), None)
     if best is None:
         _mark(company_id, "facts", "no result about this company")
-        return {"company": name, "error": "no result about this company", "tried": [r.get("url") for r in results[:3]]}
+        # a miss (an answer about the company, backed off), not a failure: tick._count keeps it out of "errors"
+        return {"company": name, "error": "no result about this company", "miss": True,
+                "tried": [r.get("url") for r in results[:3]]}
     text = re.sub(r"\s+", " ", best.get("snippet") or "")
     out: dict = {"company": name, "source": best.get("url"), "text": text[:300]}
     with get_session() as session:
