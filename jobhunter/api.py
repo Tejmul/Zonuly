@@ -213,12 +213,33 @@ async def lifespan(app: FastAPI):
         scheduler.start()
     # A public instance serves a frozen snapshot: compute the heavy reads once, now.
     warm = asyncio.create_task(snapshot_cache.prewarm(app)) if access.PUBLIC else None
+    # 2026-12-11: and catches up with the jobs scraped since it was cut (jobhunter/fresh_publish.py)
+    fresh = asyncio.create_task(_follow_fresh()) if access.PUBLIC else None
     yield
-    if warm is not None:
-        warm.cancel()
+    for task in (warm, fresh):
+        if task is not None:
+            task.cancel()
     from jobhunter import scheduler
 
     scheduler.stop()
+
+
+async def _follow_fresh() -> None:
+    """On a public instance, for as long as it runs: every fresh_publish.POLL_S seconds, apply the jobs published
+    since its snapshot was cut, and empty the response cache when any arrived."""
+    from jobhunter import fresh_publish
+
+    if not fresh_publish.ENABLED:
+        return
+    await asyncio.sleep(30)                 # after startup and the prewarm's first reads
+    while True:
+        try:
+            out = await asyncio.to_thread(fresh_publish.apply_latest)
+            if out.get("applied"):
+                snapshot_cache.invalidate()
+        except Exception:  # noqa: BLE001 — a bad file must not stop the instance following the next one
+            log.exception("fresh apply failed")
+        await asyncio.sleep(fresh_publish.POLL_S)
 
 
 app = FastAPI(title="JobHunter API", version="1.0", lifespan=lifespan)

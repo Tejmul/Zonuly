@@ -1196,6 +1196,17 @@ today10:
     asset: apply.json
     cache_seconds: 60     # how long the public instance keeps the copy it read
     workflow: snapshot.yml   # the deploy snapshot.publish starts after uploading demo.db.gz to the same release
+# 2026-12-11 (jobhunter/fresh_publish.py, his choice "Small 'new jobs' file"): every tick uploads fresh.json.gz — jobs
+# first seen or closed, and companies first seen, since the snapshot the public instance serves — to the same release;
+# the public instance applies it every poll_seconds, so a new role is live within about 30 minutes, not tomorrow.
+fresh_publish:
+  enabled: true
+  asset: fresh.json.gz
+  poll_seconds: 300       # how often the public instance reads it
+  max_jobs: 4000          # newest first, per file
+  max_companies: 3000
+  fallback_hours: 48      # how far back, before the first snapshot is marked
+  min_free_mb: 20         # the public /tmp is small: room left after the rows, or the file waits
 # 2026-12-09 (jobhunter/visa_route.py): which roles abroad he could move for. A role has a route when its posting offers
 # visa sponsorship (any country), or when it is in one of open_countries — where an employer hires a non-EU engineer
 # without a lottery or a sponsor licence (Germany: EU Blue Card / skilled-worker visa). The UK and the Netherlands need
