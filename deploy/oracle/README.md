@@ -147,24 +147,27 @@ Read the summary: the steps ran, people and companies were written, and the only
    scp /tmp/zonuly.env zonuly:/tmp/ && rm /tmp/zonuly.env
    ssh zonuly 'sudo install -o zonuly -g zonuly -m 600 /tmp/zonuly.env /etc/zonuly/zonuly.env && rm /tmp/zonuly.env'
    ```
-2. **GitHub (publishing):** a fine-grained token, repository **Tejmul/Zonuly** only, with an expiry date. Permissions:
-   **Contents: Read and write** (release assets `fresh.json.gz`, `apply.json`, `demo.db.gz`) and **Actions: Read and write**
-   (`gh workflow run snapshot.yml`). Metadata: read is added automatically.
+2. **GitHub (publishing):** the token you made on 2026-12-12, granted **only Tejmul/zonuly-data** (expires
+   2027-03-12, kept on the Mac at `~/zonuly-gh-token.txt`). Its permission is **Contents: Read and write**, which
+   covers the release assets `fresh.json.gz`, `apply.json` and `demo.db.gz`. Metadata: read is added automatically. It
+   needs no access to Tejmul/Zonuly (PLAN.md §10). Check it first: on the Mac, these must print `200` and then `403`:
    ```bash
-   ssh zonuly 'sudo -u zonuly -H gh auth login --with-token' < token.txt    # then delete token.txt
+   for r in Tejmul/zonuly-data Tejmul/Zonuly; do curl -s -o /dev/null -w "$r %{http_code}\n" \
+     -H "Authorization: Bearer $(cat ~/zonuly-gh-token.txt)" https://api.github.com/repos/$r/collaborators; done
+   ssh zonuly 'sudo -u zonuly -H gh auth login --with-token' < ~/zonuly-gh-token.txt
    ssh zonuly 'sudo -u zonuly -H gh auth status'
    ```
-   The scrapers' own `GITHUB_TOKEN` stays read-only. `apply_publish` keeps it away from `gh`.
+   The scrapers' own `GITHUB_TOKEN` is a different token, granted no repository (§5.1). `apply_publish` keeps it
+   away from `gh`.
 
-   **Why write access, and how it's fenced in.** The VM uploads three public release assets (`fresh.json.gz` every
-   30 min, `apply.json` and `demo.db.gz` daily). That's the Contents write. It also starts the deploy workflow after a
-   new snapshot, which is the Actions write. A deploy key can't do either: it is git-only, and a 230 MB snapshot can't
-   be committed (GitHub refuses files over 100 MB). The danger in Contents write is a push to `main`, which deploys to
-   Catalyst with its secrets. Close that whichever token you use: *Settings → Rules → Rulesets → New branch ruleset*,
-   target `main`, **Restrict deletions**, **Require a pull request before merging**, **Block force pushes**, and **leave the
-   bypass list empty**. A token without "Pull requests: write" then can't change `main` at all. Workflow files can't be
-   changed without the separate "Workflows" permission, which this token doesn't have. A narrower setup, with the
-   assets in a separate public data repo and the token scoped to it, is described in PLAN.md §9.
+   **What this token can and can't do.** It can replace the three public files, and the next publish overwrites
+   them anyway. It can't push code, change workflows or start runs in Tejmul/Zonuly, so a stolen copy can't reach
+   `main` or the Catalyst deploy and its secrets. The deploy starts on its own: `snapshot.yml` runs daily at 10:00 IST,
+   ships the newest snapshot from zonuly-data when it matches the code's schema, and smoke-tests it. New jobs reach the
+   public site between deploys through `fresh.json.gz` every 30 minutes. If GitHub ever pauses that scheduled
+   workflow (it does so in a public repo after 60 days without a commit), re-enable it in Tejmul/Zonuly → Actions →
+   snapshot. Still worth adding on `main`: *Settings → Rules → Rulesets → New branch ruleset*, target `main`,
+   **Restrict deletions**, **Require a pull request before merging**, **Block force pushes**, and an empty bypass list.
 3. **Healthchecks** (healthchecks.io, free): create 5 checks and append their ping URLs to `/etc/zonuly/zonuly.env`:
    `ZONULY_HC_TICK_FREE` (period 30 min, grace 30 min), `ZONULY_HC_AUDIT` (1 h, grace 30 min),
    `ZONULY_HC_BACKUP` (1 day, grace 2 h), `ZONULY_HC_BACKUP_VERIFY` (1 day, grace 2 h), `ZONULY_HC_POLL_HOT` (3 h, grace 1 h).
