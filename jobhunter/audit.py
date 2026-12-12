@@ -400,7 +400,7 @@ def _delta(now: dict, then: dict | None) -> dict | None:
 
 # ZONULY ▸ monitoring ▸ monitoring · data-quality audit ▸ audit.stall_check(): The alerts. Pure, so the tests can call it: nothing new (fields written + rows
 def stall_check(*, progress_last_hour: int, tick_ran: bool, channel_rates: dict[str, dict],
-                openrouter: dict | None = None) -> list[str]:
+                openrouter: dict | None = None, openrouter_day: dict | None = None) -> list[str]:
     """The alerts. Pure, so the tests can call it: nothing new (fields written + rows
     added) while the tick ran, or an alert channel failing more than FAIL_ALERT of at
     least MIN_CALLS calls."""
@@ -422,6 +422,13 @@ def stall_check(*, progress_last_hour: int, tick_ran: bool, channel_rates: dict[
         ok, fail = int(openrouter.get("ok") or 0), int(openrouter.get("fail") or 0)
         if ok + fail >= MIN_CALLS and fail / (ok + fail) > FAIL_ALERT:
             alerts.append(f"CHANNEL: openrouter failed {fail} of {ok + fail} calls in the last hour")
+    # 2026-12-12: ~30 failures a day spread over 24 h never reached MIN_CALLS in one hour, so 18 days with no
+    # successful model call raised nothing. A whole day of failures and no success is an alert of its own.
+    if openrouter_day:
+        ok, fail = int(openrouter_day.get("ok") or 0), int(openrouter_day.get("fail") or 0)
+        if ok == 0 and fail >= MIN_CALLS:
+            alerts.append(f"CHANNEL: openrouter had no successful call in 24 h ({fail} failed) — the free models "
+                          "may be withdrawn: `python scripts/run.py models list --free`, then llm.aliases")
     return alerts
 
 
@@ -519,6 +526,7 @@ def _run(*, notify: bool = True, probe_tools: bool = True) -> dict:
             (prev_hour.get("fill") or {}).get("counts") or {}).get("complete", 0)
     ch = channel_health()
     orh = openrouter_health(since)
+    orh_day = openrouter_health(utcnow() - timedelta(hours=24))
     report["channels"] = {"research": ch, "openrouter": orh, "github_budget": github_budget(),
                           "exa_mcp_cooldowns_hour": ((ch.get("exa-mcp") or {}).get("hour") or {}).get("cooldowns") or 0}
     if probe_tools:
@@ -528,7 +536,8 @@ def _run(*, notify: bool = True, probe_tools: bool = True) -> dict:
     lh = report["last_hour"]
     progress = lh["fields_written"] + lh["companies_added"] + lh["contacts_added"] + lh["roles_added"]
     report["alerts"] = stall_check(progress_last_hour=progress, tick_ran=ran,
-                                   channel_rates={k: v["hour"] for k, v in ch.items()}, openrouter=orh)
+                                   channel_rates={k: v["hour"] for k, v in ch.items()}, openrouter=orh,
+                                   openrouter_day=orh_day)
     # the rules' red items (health.py) are alerts too — one verdict for the dashboard and the mail
     with get_session() as s:
         report["health"] = _health_block(s)
