@@ -18,7 +18,10 @@ AGENT_REACH_URL="${AGENT_REACH_URL:-https://github.com/Panniantong/Agent-Reach/a
 MCPORTER_VERSION="${MCPORTER_VERSION:-0.13.13}"
 export DEBIAN_FRONTEND=noninteractive
 say() { printf '\n== %s\n' "$*"; }
-as_z() { sudo -u "$ZUSER" -H "$@"; }
+# As the zonuly user with a clean, fixed environment — the same HOME and PATH its systemd units get. (CI rehearsal,
+# 2026-12-12: with the caller's environment leaking through sudo, the uv installer wrote to the caller's ~/.config.)
+as_z() { sudo -u "$ZUSER" env -i HOME="$ZHOME" USER="$ZUSER" LANG=C.UTF-8 \
+           PATH="$ZHOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 
 say "timezone Asia/Kolkata (the code reads the clock as IST; PLAN.md §2.5)"
 timedatectl set-timezone Asia/Kolkata
@@ -35,8 +38,9 @@ if ! command -v gh >/dev/null; then
     > /etc/apt/sources.list.d/github-cli.list
   apt-get update -q && apt-get install -y -q gh
 fi
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+# mcporter 0.13.13 requires Node >= 24 (CI rehearsal 2026-12-12: Node 22 only warned at install, EBADENGINE)
+if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 24 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
   apt-get install -y -q nodejs
 fi
 command -v mcporter >/dev/null || npm install -g "mcporter@${MCPORTER_VERSION}"

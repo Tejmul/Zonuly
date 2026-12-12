@@ -10,7 +10,9 @@ ZUSER="${ZUSER:-zonuly}"
 set -a; . /etc/zonuly/backup-crypt.env; set +a
 : "${ZONULY_BACKUP_CRYPT_PASSWORD:?}" "${ZONULY_BACKUP_CRYPT_SALT:?}"
 token="$(tr -d '\n' < /etc/zonuly/drive-token.json)"
-as_z() { sudo -u "$ZUSER" -H "$@"; }
+# as zonuly, with the clean HOME and PATH its systemd units get (bootstrap.sh, CI rehearsal 2026-12-12)
+as_z() { sudo -u "$ZUSER" env -i HOME="/var/lib/zonuly" USER="$ZUSER" LANG=C.UTF-8 \
+           PATH="/var/lib/zonuly/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 as_z rclone config delete zdrive-crypt >/dev/null 2>&1 || true
 as_z rclone config delete zdrive >/dev/null 2>&1 || true
 as_z rclone config create zdrive drive scope=drive.file token="$token" config_is_local=false --non-interactive >/dev/null
