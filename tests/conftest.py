@@ -49,3 +49,32 @@ def _no_live_visa_registers(monkeypatch, tmp_path_factory):
 
     monkeypatch.setattr(visa_registers, "DIR", tmp_path_factory.mktemp("visa_registers"))
     visa_registers._index.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_send_ledger_in_the_live_db(monkeypatch, tmp_path_factory):
+    """No test reads or writes the live send ledger (2026-12-12): ledger.status() INSERTS today's row when there
+    is none, and it opened db.DB_PATH directly — so any test reaching an API page that shows the quota wrote a
+    sendledger row into the live jobhunter.db, and on a fresh checkout (no jobhunter.db) it failed with "no such
+    table: sendledger". Each test gets an empty ledger of its own; a test that wants one sets ledger.DB_PATH."""
+    from sqlmodel import SQLModel, create_engine
+
+    from jobhunter.db import SendLedger
+    from jobhunter.outreach import ledger
+
+    path = tmp_path_factory.mktemp("ledger") / "ledger.db"
+    eng = create_engine(f"sqlite:///{path}")
+    SQLModel.metadata.create_all(eng, tables=[SendLedger.__table__])
+    eng.dispose()
+    monkeypatch.setattr(ledger, "DB_PATH", path)
+
+
+@pytest.fixture(autouse=True)
+def _no_research_cache_in_the_live_db(monkeypatch, tmp_path_factory):
+    """No test reads or writes the live research cache (2026-12-12): tests/test_p10_engines_off.py stored a fake
+    search result ("Airbyte engineering blog" -> https://a.dev) in the live jobhunter.db, where a real lookup could
+    have been served it for 24 h. Each test gets an empty cache file of its own."""
+    from jobhunter.research import cache
+
+    monkeypatch.setattr(cache, "DB_PATH", tmp_path_factory.mktemp("research_cache") / "cache.db")
+    monkeypatch.setattr(cache, "_READY", False)

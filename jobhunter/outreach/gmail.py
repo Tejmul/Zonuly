@@ -56,6 +56,7 @@ import email as email_lib
 import email.policy
 import imaplib
 import logging
+import os
 import re
 import smtplib
 import time
@@ -94,6 +95,29 @@ class GmailNotConfigured(RuntimeError):
     """No credentials yet, or Google refused them."""
 
 
+#: 2026-12-12 (Oracle VM, Tejmul: "Is dryrun enforced in code, or only set in config?"): set on a machine that must
+#: never send mail. Every send path (gmail.send, mailbox.send, notify_bot, the Gmail API branch in sender) refuses
+#: before it opens a connection, whatever outreach.send_mode says. The systemd units and the VM env file set it.
+SENDING_DISABLED_ENV = "ZONULY_SENDING_DISABLED"
+
+
+class SendingDisabled(GmailNotConfigured):
+    """This machine may not send mail (ZONULY_SENDING_DISABLED). A GmailNotConfigured, so every caller that already
+    releases the day's slot and the claim on a missing password does the same here."""
+
+
+def sending_disabled() -> bool:
+    """True unless the switch is unset or explicitly off. Fails closed (2026-12-12 review): neither systemd's
+    EnvironmentFile= nor the .env loader strips a trailing "# comment", so "1  # no mail" arrives whole — any value
+    that is not plainly off counts as on."""
+    return os.environ.get(SENDING_DISABLED_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def refuse_if_disabled() -> None:
+    if sending_disabled():
+        raise SendingDisabled(f"sending is disabled on this machine ({SENDING_DISABLED_ENV}=1)")
+
+
 # ================================================================ app password
 
 # ZONULY ▸ email sending ▸ outreach · email ▸ gmail.app_password(): The Gmail app password from the environment/secrets, with spaces removed.
@@ -125,6 +149,7 @@ def _imap() -> imaplib.IMAP4_SSL:
 # ZONULY ▸ email verification · email sending · sign-in · auth ▸ outreach · email ▸ gmail._smtp(): Open and sign in to a Gmail SMTP connection for sending (network call); raises GmailNotConfigured.
 def _smtp() -> smtplib.SMTP_SSL:
     """Open and sign in to a Gmail SMTP connection for sending (network call); raises GmailNotConfigured."""
+    refuse_if_disabled()
     pw = app_password()
     if not ADDRESS or not pw:
         raise GmailNotConfigured(f"Gmail app password missing: set {PASSWORD_ENV} in .env (Settings → Email).")
@@ -238,6 +263,7 @@ def send(to: str, subject: str, body: str, *, in_reply_to: str | None = None) ->
     The thread id is read back from Sent Mail over IMAP so the tracker can poll the
     same conversation the way the API path did; when Gmail is slow to file the copy
     the Message-ID stands in and the poller resolves it later."""
+    refuse_if_disabled()
     msg = build_message(to, subject, body, in_reply_to=in_reply_to)
     with _smtp() as conn:
         conn.send_message(msg)

@@ -803,7 +803,7 @@ outreach:
   asks_per_company: 2       # open referral asks at one company at once (2026-10-17: Sarvam, two the same day)
   asks_per_company_overrides:      # by company name; 2026-10-17: everyone in Sarvam AI's Bangalore office
     Sarvam AI: 80
-  send_mode: gmail          # 2026-10-17: live — first real sends (Sarvam AI, Mon 19 Oct)
+  send_mode: dryrun         # 2026-12-12, Tejmul ("Yes, set send_mode: dryrun"): ZoNuLy does not send (master brief; his n8n does). Was gmail (live) since 2026-10-17
   guessed_daily_cap: 25       # 2026-10-19: matches the 25/day cap; was 60 (one whole company a day)
   # 2026-10-17 ("as much as we can for free"): a personal Gmail sends cold referral asks
   # safely at ~40/day once warmed up; the ramp (warmup:) climbs 5 → 40 over ~3 weeks. Past

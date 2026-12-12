@@ -60,6 +60,7 @@ def _smtp(inbox: Inbox) -> smtplib.SMTP:
 
     Raises GmailNotConfigured when the password is missing or refused.
     """
+    gmail.refuse_if_disabled()
     pw = inbox.password()
     if not pw:
         raise gmail.GmailNotConfigured(f"no password for {inbox.address}: set {inbox.password_env} in .env")
@@ -94,6 +95,7 @@ def verify(inbox: Inbox) -> dict:
 def send(inbox: Inbox, to: str, subject: str, body: str, *, in_reply_to: str | None = None) -> dict:
     """Send one mail from this inbox. {"id": Message-ID, "threadId": Message-ID}: the thread is
     named by our first mail's Message-ID, which every reply carries in its References."""
+    gmail.refuse_if_disabled()
     msg = gmail.build_message(to, subject, body, in_reply_to=in_reply_to, sender=(inbox.name, inbox.address))
     with _smtp(inbox) as conn:
         conn.send_message(msg)

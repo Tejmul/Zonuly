@@ -122,7 +122,7 @@ def targets(session, *, need_linkedin: bool = False) -> list[Target]:
 
     Filters out parked, rejected, hardware/defence, gig-marketplace and stated-underpaying companies.
     """
-    ids = remote_company_ids(max_age_s=0)
+    ids = remote_company_ids(max_age_s=0, bind=session.get_bind())
     if not ids:
         return []
     since = utcnow() - timedelta(days=RECENT_DAYS)

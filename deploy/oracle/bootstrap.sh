@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Set up a fresh Oracle Cloud Ubuntu 24.04 arm64 VM for ZoNuLy's 24/7 jobs. Idempotent: safe to run again.
+#   curl -fsSL https://raw.githubusercontent.com/Tejmul/Zonuly/main/deploy/oracle/bootstrap.sh | sudo bash
+#   (or: sudo bash deploy/oracle/bootstrap.sh from a checkout)
+# It installs the tools, the `zonuly` account, the code in /opt/zonuly, the Python env (uv sync --frozen), the
+# research tools the scrapers shell out to (Agent Reach, yt-dlp, mcporter → keyless Exa, gh), SSH hardening, firewall check,
+# unattended upgrades and log rotation. It does NOT start any job and does NOT touch secrets: that is the cutover
+# (deploy/oracle/README.md), so the Mac and this VM never run the schedule at the same time.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+
+REPO_URL="${REPO_URL:-https://github.com/Tejmul/Zonuly.git}"
+BRANCH="${BRANCH:-main}"
+ZUSER=zonuly
+ZHOME=/var/lib/zonuly
+CODE=/opt/zonuly
+AGENT_REACH_URL="${AGENT_REACH_URL:-https://github.com/Panniantong/Agent-Reach/archive/refs/heads/main.zip}"
+MCPORTER_VERSION="${MCPORTER_VERSION:-0.13.13}"
+export DEBIAN_FRONTEND=noninteractive
+say() { printf '\n== %s\n' "$*"; }
+as_z() { sudo -u "$ZUSER" -H "$@"; }
+
+say "timezone Asia/Kolkata (the code reads the clock as IST; PLAN.md §2.5)"
+timedatectl set-timezone Asia/Kolkata
+
+say "packages"
+apt-get update -q
+apt-get install -y -q git sqlite3 zstd build-essential curl wget ca-certificates gnupg unzip \
+  unattended-upgrades fail2ban logrotate rclone python3 jq
+if ! command -v gh >/dev/null; then
+  install -d -m 755 /etc/apt/keyrings
+  wget -qO /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg
+  chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    > /etc/apt/sources.list.d/github-cli.list
+  apt-get update -q && apt-get install -y -q gh
+fi
+if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  apt-get install -y -q nodejs
+fi
+command -v mcporter >/dev/null || npm install -g "mcporter@${MCPORTER_VERSION}"
+
+say "account $ZUSER, $CODE, $ZHOME, /etc/zonuly"
+id "$ZUSER" >/dev/null 2>&1 || useradd --system --home-dir "$ZHOME" --create-home --shell /usr/sbin/nologin "$ZUSER"
+passwd -l "$ZUSER" >/dev/null                     # no password: reached only with sudo -u zonuly
+install -d -o "$ZUSER" -g "$ZUSER" -m 755 "$CODE"
+install -d -o "$ZUSER" -g "$ZUSER" -m 750 "$ZHOME"
+install -d -o "$ZUSER" -g "$ZUSER" -m 700 /etc/zonuly
+
+say "uv"
+[ -x "$ZHOME/.local/bin/uv" ] || as_z sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+UV="$ZHOME/.local/bin/uv"
+
+say "code ($BRANCH)"
+if [ -d "$CODE/.git" ]; then
+  as_z git -C "$CODE" fetch -q origin "$BRANCH"
+  as_z git -C "$CODE" merge -q --ff-only "origin/$BRANCH" || echo "!! $CODE has local changes — not updated (use deploy.sh)"
+else
+  as_z git clone -q --branch "$BRANCH" "$REPO_URL" "$CODE"
+fi
+install -d -o "$ZUSER" -g "$ZUSER" "$CODE/logs" "$CODE/data"
+[ -e "$CODE/.env" ] || ln -s /etc/zonuly/zonuly.env "$CODE/.env"   # manual CLI runs see the same secrets
+
+say "python env (uv sync --frozen)"
+as_z env -C "$CODE" "$UV" sync --frozen
+
+say "research tools: Agent Reach, yt-dlp, mcporter -> keyless Exa"
+as_z "$UV" tool list 2>/dev/null | grep -q '^agent-reach ' || as_z "$UV" tool install "agent-reach @ $AGENT_REACH_URL"
+as_z "$UV" tool list 2>/dev/null | grep -q '^yt-dlp ' || as_z "$UV" tool install 'yt-dlp[default]'
+grep -qs '"exa"' "$ZHOME/.mcporter/mcporter.json" || as_z mcporter config add exa https://mcp.exa.ai/mcp --scope home
+
+say "ssh: keys only"
+install -m 644 "$CODE/deploy/oracle/files/50-zonuly-ssh.conf" /etc/ssh/sshd_config.d/50-zonuly-ssh.conf
+sshd -t && { systemctl reload ssh 2>/dev/null || systemctl restart ssh; }
+
+say "firewall: Oracle's own iptables rules (22/tcp + a final REJECT); no ufw — Oracle advises against it on its images"
+if [ -f /etc/iptables/rules.v4 ]; then
+  iptables -S INPUT | sed 's/^/  /'
+  echo "  ingress stays 22/tcp only; lockdown-ssh.sh narrows that to Tailscale or one address (README §2a)"
+else
+  echo "  WARNING: /etc/iptables/rules.v4 is missing — not Oracle's Ubuntu image? lockdown-ssh.sh needs it"
+fi
+if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
+  echo "  WARNING: ufw is active on top of Oracle's iptables rules; run 'ufw disable'"
+fi
+
+say "unattended security upgrades, fail2ban, log rotation"
+install -m 644 "$CODE/deploy/oracle/files/20auto-upgrades" /etc/apt/apt.conf.d/20auto-upgrades
+systemctl enable --now unattended-upgrades fail2ban >/dev/null
+install -m 644 "$CODE/deploy/oracle/files/logrotate-zonuly" /etc/logrotate.d/zonuly
+
+say "done — no job started. Next: deploy/oracle/README.md §4 (secrets), §5 (rehearsal), §6 (cutover)"
+echo "python: $("$CODE/.venv/bin/python" --version)  uv: $("$UV" --version)  node: $(node --version)  gh: $(gh --version | head -1)"
+echo "agent-reach: $(as_z "$ZHOME/.local/bin/agent-reach" version 2>/dev/null | head -c 120 || echo missing)"

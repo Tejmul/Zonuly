@@ -1517,37 +1517,42 @@ FOCUS_CITIES = {_FOCUS_ALIASES.get(str(c).lower(), str(c).lower()) for c in ((CO
 #: 2026-11-13, Tejmul: "remote first, India second" — a company with a role he can do remotely from
 #: India (normalize.remote_from_india) is in focus ahead of Bengaluru / Hyderabad.
 FOCUS_REMOTE_FIRST = bool((CONFIG.get("focus") or {}).get("remote_first", False))
-_REMOTE_IDS: dict = {"at": 0.0, "ids": frozenset()}
+_REMOTE_IDS: dict = {"at": 0.0, "ids": frozenset(), "db": ""}
 
 
 # ZONULY ▸ remote from india · cache ▸ storage · database models and write guards ▸ db.remote_company_ids(): Companies (active) with at least one posting that can be done remotely from India. Cached a
-def remote_company_ids(max_age_s: float = 900.0) -> frozenset:
+def remote_company_ids(max_age_s: float = 900.0, bind=None) -> frozenset:
     """Companies (active) with at least one posting that can be done remotely from India — or, since 2026-12-09
     ("not just in apply add the companies too"), an open full-time role abroad with a visa route (visa_route.py:
     the posting sponsors, Germany, or the company is on its country's sponsor list). Cached a quarter of an hour
-    per process: the launchd ticks are short-lived, the API refreshes it."""
+    per process: the launchd ticks are short-lived, the API refreshes it.
+
+    `bind` is the database to read (a session's engine); the default is this process's database. 2026-12-12: it
+    always read the module's own engine, so a company from another database (every test, under pytest the live
+    jobhunter.db) was looked up in the wrong one. The cache is kept per database for the same reason."""
     import time
 
-    if _REMOTE_IDS["ids"] and time.time() - _REMOTE_IDS["at"] < max_age_s:
+    bind = bind if bind is not None else engine
+    key = str(bind.url)
+    if _REMOTE_IDS["ids"] and _REMOTE_IDS["db"] == key and time.time() - _REMOTE_IDS["at"] < max_age_s:
         return _REMOTE_IDS["ids"]
     from sqlalchemy import text
 
     from jobhunter.normalize import remote_from_india
 
-    with engine.connect() as conn:
+    with bind.connect() as conn:
         rows = conn.execute(text(
             "select j.company_id, j.location, j.description from job j join company c on c.id = j.company_id "
             "where c.status is null and (j.remote = 1 or j.remote_anywhere = 1 or lower(j.location) like '%remote%' "
             "or lower(j.location) like '%anywhere%' or lower(j.location) like '%worldwide%' "
             "or lower(j.location) like '%global%' or lower(j.location) like '%apac%')")).all()
     ids = {cid for cid, loc, desc in rows if remote_from_india(loc, desc)}
-    ids |= _visa_route_company_ids()
-    _REMOTE_IDS["ids"] = frozenset(ids)
-    _REMOTE_IDS["at"] = time.time()
+    ids |= _visa_route_company_ids(bind)
+    _REMOTE_IDS.update(ids=frozenset(ids), at=time.time(), db=key)
     return _REMOTE_IDS["ids"]
 
 
-def _visa_route_company_ids() -> set[int]:
+def _visa_route_company_ids(bind=None) -> set[int]:
     """Active companies with an open role abroad that has a visa route (visa_route.company_ids). ~8 s to work out,
     so kept in data/cache/visa_route_ids.json for half an hour: each launchd tick is a new process."""
     import json
@@ -1559,16 +1564,17 @@ def _visa_route_company_ids() -> set[int]:
 
     if not visa_route.ENABLED:
         return set()
+    bind = bind if bind is not None else engine
     cache = ROOT / "data" / "cache" / "visa_route_ids.json"
     use_cache = "PYTEST_CURRENT_TEST" not in os.environ     # a test never reads or writes it
     if use_cache:
         try:
             got = json.loads(cache.read_text())
-            if got.get("db") == str(engine.url) and time.time() - cache.stat().st_mtime < 1800:
+            if got.get("db") == str(bind.url) and time.time() - cache.stat().st_mtime < 1800:
                 return set(got["ids"])
         except (OSError, ValueError, AttributeError, KeyError):
             pass
-    with engine.connect() as conn:
+    with bind.connect() as conn:
         heads = conn.execute(text(
             "select j.id, j.location from job j join company c on c.id = j.company_id "
             "where c.status is null and j.closed_at is null and j.location is not null")).all()
@@ -1583,7 +1589,7 @@ def _visa_route_company_ids() -> set[int]:
     if use_cache:
         try:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps({"db": str(engine.url), "ids": sorted(ids)}))
+            cache.write_text(json.dumps({"db": str(bind.url), "ids": sorted(ids)}))
         except OSError:
             pass
     return ids
@@ -1592,7 +1598,12 @@ def _visa_route_company_ids() -> set[int]:
 # ZONULY ▸ remote from india · cache ▸ storage · database models and write guards ▸ db.is_remote_company(): True when the company has at least one posting doable remotely from India (cached id set).
 def is_remote_company(company: "Company") -> bool:
     """True when the company has at least one posting doable remotely from India (cached id set)."""
-    return company.id is not None and company.id in remote_company_ids()
+    if company.id is None:
+        return False
+    from sqlalchemy.orm import object_session
+
+    sess = object_session(company)
+    return company.id in remote_company_ids(bind=sess.get_bind() if sess is not None else None)
 
 
 # ZONULY ▸ remote from india ▸ storage · database models and write guards ▸ db.focus_rank(): 0 remote-from-India (when focus.remote_first), 1 a focus city, 2 everything else.
