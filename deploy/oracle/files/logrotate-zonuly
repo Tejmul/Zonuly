@@ -1,0 +1,11 @@
+# /etc/logrotate.d/zonuly — the job logs systemd appends to (the watchdog reads their mtimes, so copytruncate)
+/opt/zonuly/logs/*.log {
+    weekly
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su zonuly zonuly
+}
