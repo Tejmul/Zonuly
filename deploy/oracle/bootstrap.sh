@@ -66,7 +66,8 @@ else
   as_z git clone -q --branch "$BRANCH" "$REPO_URL" "$CODE"
 fi
 install -d -o "$ZUSER" -g "$ZUSER" "$CODE/logs" "$CODE/data"
-[ -e "$CODE/.env" ] || ln -s /etc/zonuly/zonuly.env "$CODE/.env"   # manual CLI runs see the same secrets
+# manual CLI runs see the same secrets. -L too: the link dangles until the secrets go in (§5), and -e follows it
+[ -e "$CODE/.env" ] || [ -L "$CODE/.env" ] || ln -s /etc/zonuly/zonuly.env "$CODE/.env"
 
 say "python env (uv sync --frozen)"
 as_z env -C "$CODE" "$UV" sync --frozen
