@@ -269,12 +269,12 @@ remote 12-06). They cover the people queue order and address counting, not sched
 **Budget**: quotas are the hard stop (README §1.3); a budget only warns.
 **Backups**: restored and checked every morning at 06:10 (`zonuly-backup-verify`).
 
-## 10. Publishing to Tejmul/zonuly-data (token option 1) — PLAN, waiting for Tejmul's OK
+## 10. Publishing to Tejmul/zonuly-data (token option 1) — BUILT
 
 **Status 2026-12-12:** Tejmul created `Tejmul/zonuly-data` and a fine-grained token granted **only that repo**
-(expires 2027-03-12, kept at `~/zonuly-gh-token.txt` on the Mac). Nothing below is built. It changes where the public
-demo reads its data, which the brief put out of scope ("Don't change the Catalyst/Vercel demo setup"), so it waits for
-his OK.
+(expires 2027-03-12, kept at `~/zonuly-gh-token.txt` on the Mac). He OK'd building this the same day ("the plan we
+have to build … You can do all of those things"). Built as described below. Before the merge, the release
+`public-data` was created in zonuly-data and given today's three files (step 5).
 
 **Why:** with this token the VM can't push code, change workflows or start runs in `Tejmul/Zonuly`. The worst a
 stolen copy can do is replace the public data files, which the next publish overwrites.

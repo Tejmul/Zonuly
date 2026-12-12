@@ -26,8 +26,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-REPO = "Tejmul/Zonuly"
-URL = f"https://github.com/{REPO}/releases/download/public-data/demo.db.gz"
+from jobhunter import CONFIG  # noqa: E402
+
+# 2026-12-12 (deploy/oracle/PLAN.md §10): the same release the publishers upload to (today10.publish), now the
+# data-only repo Tejmul/zonuly-data, not a constant of its own.
+_P = ((CONFIG.get("today10") or {}).get("publish") or {})
+REPO = str(_P.get("repo", "Tejmul/Zonuly"))
+TAG = str(_P.get("release", "public-data"))
+URL = f"https://github.com/{REPO}/releases/download/{TAG}/demo.db.gz"
 META_KEY = "snapshot:meta"
 
 

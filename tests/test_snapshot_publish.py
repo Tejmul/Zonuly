@@ -8,6 +8,7 @@ import importlib.util
 import json
 import sqlite3
 import subprocess
+from pathlib import Path
 
 from jobhunter import ROOT, access, schedule, snapshot_publish as sp
 
@@ -41,7 +42,46 @@ def test_the_stamp_is_read_from_inside_the_snapshot(tmp_path):
     assert pick.stamp_of(bad) is None
 
 
+def _fake_publish(monkeypatch, tmp_path):
+    monkeypatch.setattr(sp, "OUT", tmp_path / "demo.db")
+
+    def fake_build():
+        (tmp_path / "demo.db").write_bytes(b"x")
+        (tmp_path / "demo.db.gz").write_bytes(b"y")
+        return {"built": True}
+
+    monkeypatch.setattr(sp, "build", fake_build)
+    pushed, ran = [], []
+    monkeypatch.setattr(sp.ap, "push", lambda path, url=None: pushed.append((path.name, url)) or {"pushed": True})
+    monkeypatch.setattr(sp.ap, "publish", lambda: {"pushed": True})
+    monkeypatch.setattr(sp.ap, "_gh", lambda: "gh")
+    monkeypatch.setattr(sp.ap, "_run", lambda args, timeout=60: ran.append(args[1:]) or
+                        subprocess.CompletedProcess(args, 0, "", ""))
+    return pushed, ran
+
+
+def test_upload_to_the_data_repo_and_leave_the_deploy_to_the_cron(monkeypatch, tmp_path):
+    """PLAN.md §10 (2026-12-12): the files go to Tejmul/zonuly-data; the publisher's token cannot start the deploy
+    in Tejmul/Zonuly, and does not try — snapshot.yml's daily cron does it. The run still counts as published."""
+    monkeypatch.setattr(sp, "START_WORKFLOW", False)
+    pushed, ran = _fake_publish(monkeypatch, tmp_path)
+    out = sp.run()
+    assert [n for n, _ in pushed] == ["demo.db.gz"] and "zonuly-data" in pushed[0][1]
+    assert ran == [] and out["deploy"]["skipped"] and "error" not in out
+
+
+def test_the_config_sends_the_files_to_the_data_repo_and_the_cron_deploys():
+    import yaml
+
+    assert sp.ap.REPO == "Tejmul/zonuly-data" and sp.CODE_REPO == "Tejmul/Zonuly" and sp.START_WORKFLOW is False
+    wf = yaml.safe_load((Path(__file__).resolve().parent.parent / ".github/workflows/snapshot.yml").read_text())
+    assert wf[True]["schedule"] == [{"cron": "30 4 * * *"}]                  # 10:00 IST
+    assert "schedule" in wf["jobs"]["deploy"]["if"]
+
+
 def test_build_upload_then_deploy(monkeypatch, tmp_path):
+    """With start_workflow on (a token with Actions: write on the code repo), the deploy is started there."""
+    monkeypatch.setattr(sp, "START_WORKFLOW", True)
     monkeypatch.setattr(sp, "OUT", tmp_path / "demo.db")
 
     def fake_build():
@@ -54,10 +94,11 @@ def test_build_upload_then_deploy(monkeypatch, tmp_path):
     monkeypatch.setattr(sp.ap, "push", lambda path, url=None: pushed.append(path.name) or {"pushed": True})
     monkeypatch.setattr(sp.ap, "publish", lambda: {"pushed": True})
     monkeypatch.setattr(sp.ap, "_gh", lambda: "gh")
-    monkeypatch.setattr(sp.ap, "_run", lambda args, timeout=60: ran.append(args[1:3]) or
+    monkeypatch.setattr(sp.ap, "_run", lambda args, timeout=60: ran.append(args[1:]) or
                         subprocess.CompletedProcess(args, 0, "", ""))
     out = sp.run()
-    assert pushed == ["demo.db.gz"] and ran == [["workflow", "run"]] and out["deploy"]["started"]
+    assert pushed == ["demo.db.gz"] and ran == [["workflow", "run", sp.WORKFLOW, "-R", "Tejmul/Zonuly", "--ref", "main"]]
+    assert out["deploy"]["started"]
     assert not (tmp_path / "demo.db").exists() and (tmp_path / "demo.db.gz").exists()   # the 220 MB file goes
 
 

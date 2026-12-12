@@ -52,6 +52,8 @@ FALLBACK_HOURS = int(_F.get("fallback_hours", 48))
 #: the public /tmp is small (it shares the instance's memory): apply only with this much room left after the rows
 MIN_FREE_MB = int(_F.get("min_free_mb", 10))
 PATH = ROOT / "data" / "public" / ASSET
+#: the public instance, whose /api/health names the snapshot it serves (today10.publish.public_api)
+PUBLIC_API = str(((CONFIG.get("today10") or {}).get("publish") or {}).get("public_api") or "").rstrip("/")
 VERSION = 1
 #: settings: when the snapshot now on GitHub was cut (written by snapshot_publish); the last file pushed (its hash)
 SINCE_KEY = "fresh:snapshot_built_at"
@@ -108,13 +110,31 @@ def _utc(s) -> datetime | None:
     return d.astimezone(timezone.utc) if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
+def served_snapshot_at() -> datetime | None:
+    """built_at of the snapshot the public instance is serving, from its /api/health; None when unreadable.
+
+    2026-12-12 (deploy/oracle/PLAN.md §10): the deploy now runs on its own daily cron, so the publisher no longer
+    knows when — or whether — a snapshot it uploaded went live. The live instance does."""
+    if not PUBLIC_API:
+        return None
+    try:
+        r = httpx.get(f"{PUBLIC_API}/api/health", timeout=20, headers={"User-Agent": "zonuly-publisher"})
+        if r.status_code != 200:
+            return None
+        return _utc(((r.json() or {}).get("snapshot") or {}).get("built_at"))
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+
+
 def since() -> datetime:
-    """When the snapshot the public instance serves was cut, less an hour: what this file adds to. Fallback:
-    FALLBACK_HOURS ago."""
+    """When the snapshot the public instance serves was cut, less an hour: what this file adds to. Read from the
+    live instance first, then the stamp stored at the last upload that started a deploy; fallback FALLBACK_HOURS ago."""
     from jobhunter.db import get_session, get_setting
 
-    with get_session() as s:
-        at = _utc(get_setting(s, SINCE_KEY))
+    at = served_snapshot_at()
+    if at is None:
+        with get_session() as s:
+            at = _utc(get_setting(s, SINCE_KEY))
     # the stamp is written a minute or two after the copy is taken: an hour's overlap is re-sent, never lost
     return at - timedelta(hours=1) if at else datetime.now(timezone.utc) - timedelta(hours=FALLBACK_HOURS)
 

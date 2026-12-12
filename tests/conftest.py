@@ -88,3 +88,12 @@ def _no_model_ledger_in_the_live_db(monkeypatch, tmp_path_factory):
 
     monkeypatch.setattr(openrouter, "DB_PATH", tmp_path_factory.mktemp("llm_ledger") / "llm.db")
     monkeypatch.setattr(openrouter, "_READY", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_public_instance(monkeypatch):
+    """No test asks the live public instance anything (2026-12-12: fresh_publish.since() reads its /api/health,
+    PLAN.md §10). A test that wants it sets fresh_publish.PUBLIC_API and fakes the HTTP call."""
+    from jobhunter import fresh_publish
+
+    monkeypatch.setattr(fresh_publish, "PUBLIC_API", "")

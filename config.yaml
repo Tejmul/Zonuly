@@ -1198,11 +1198,17 @@ today10:
   refresh_rest_days: 3    # a role refreshed away is not offered again for this long (marked ones never are)
   publish:                # jobhunter/apply_publish.py: data/public/apply.json → the release asset, after a
     enabled: true         #   Refresh and after the 07:30 list; the public instance reads it when newer than
-    repo: Tejmul/Zonuly   #   its snapshot. A release asset, not a commit: the repo does not grow per click.
+    # 2026-12-12 (deploy/oracle/PLAN.md §10, Tejmul's token option 1): the three public files (apply.json,
+    # demo.db.gz, fresh.json.gz) live in a data-only repo. The publishing token is granted that repo alone, so the
+    # machine that publishes (the Oracle VM) cannot push code, change workflows or start runs in Tejmul/Zonuly.
+    repo: Tejmul/zonuly-data   # its snapshot. A release asset, not a commit: the repo does not grow per click.
     release: public-data
     asset: apply.json
     cache_seconds: 60     # how long the public instance keeps the copy it read
-    workflow: snapshot.yml   # the deploy snapshot.publish starts after uploading demo.db.gz to the same release
+    workflow: snapshot.yml   # the deploy, in code_repo; started by its own daily cron (10:00 IST), not by the publisher
+    code_repo: Tejmul/Zonuly
+    start_workflow: false    # true = also start the deploy right after an upload (needs Actions: write on code_repo)
+    public_api: https://zonuly-api-50046893527.development.catalystappsail.in   # its /api/health names the snapshot it serves
 # 2026-12-11 (jobhunter/fresh_publish.py, his choice "Small 'new jobs' file"): every tick uploads fresh.json.gz — jobs
 # first seen or closed, and companies first seen, since the snapshot the public instance serves — to the same release;
 # the public instance applies it every poll_seconds, so a new role is live within about 30 minutes, not tomorrow.
