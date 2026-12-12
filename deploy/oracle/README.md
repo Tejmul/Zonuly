@@ -27,20 +27,42 @@ the old `referrals` / `shortlist` loops, which duplicate the people jobs. They a
 2. **Upgrade to Pay As You Go** (stops Oracle reclaiming an idle Always Free VM. Oracle may reclaim one whose CPU,
    network *and* memory 95th percentile stay under 20 % for 7 days, and this workload mostly waits on the network):
    *Billing & Cost Management → Upgrade and Manage Payment → Upgrade to Pay As You Go.* Always Free resources stay free.
-3. **Budget alert:** *Billing & Cost Management → Budgets → Create Budget*. Target: the root compartment. Amount: **$1** a month.
-   Alert rules: **Actual spend ≥ 1 %** and **Forecast spend ≥ 1 %**, to your email. Any charge at all then emails you.
-4. *Compute → Instances → Create instance*:
+3. **Hard stop: quotas.** A budget only *warns*: Oracle calls budgets "soft limits", checked once every 24 hours,
+   and nothing stops spending. **Quotas** do: they refuse to create anything over them. *Governance & Administration →
+   Quota Policies → Create Quota Policy* in the **root** compartment, with exactly these statements (statements apply in
+   order; a later one overrides an earlier one):
+   ```
+   zero compute-core quotas in tenancy
+   set compute-core quota standard-a1-core-count to 2 in tenancy
+   zero compute-memory quotas in tenancy
+   set compute-memory quota standard-a1-memory-count to 12 in tenancy
+   set block-storage quota total-storage-gb to 200 in tenancy
+   ```
+   That allows only what Always Free gives (2 Ampere OCPUs, 12 GB, 200 GB of boot plus block volume) and refuses every
+   other shape, so an "out of capacity" detour can't land on a paid one. The A1 quotas are per availability domain.
+   Mumbai and Hyderabad have one AD each; in a region with several, add `where request.ad = '<the AD name>'` to the two
+   A1 lines.
+4. **Budget alert** (the early warning): *Billing & Cost Management → Budgets → Create Budget*. Target: the root
+   compartment. Amount: **$1** a month. Alert rules: **Actual spend ≥ 1 %** and **Forecast spend ≥ 1 %**, to your email.
+5. **If a charge ever appears:** *Billing & Cost Management → Cost Analysis*, grouped by **Service** then
+   **Resource**. That names what costs money. Terminate it (for a VM: *Terminate*, and tick "delete the boot volume"
+   only if it isn't ours). Then check *Limits, Quotas and Usage* to see that the quota policy is still attached. The
+   free resources show **"Always Free-eligible"** next to their shape and volume in the create forms; anything without
+   that label costs money.
+6. *Compute → Instances → Create instance*:
    - Image **Canonical Ubuntu 24.04** (the aarch64 build). Shape **Ampere → VM.Standard.A1.Flex**, **2 OCPU / 12 GB**.
    - Networking: a new VCN with a public subnet, **assign a public IPv4 address**.
    - SSH keys: **Paste public key**: the line from step 2 below.
    - Boot volume: **100 GB**. Leave in-transit encryption on.
    - **"Out of capacity"**: try another availability domain (AD-1/2/3) in the same form, then 1 OCPU / 6 GB (enough), then
-     retry at a different hour. Capacity frees up during the day. Don't pick a non-A1 shape: only A1 and E2.1.Micro are free.
-5. Networking → the VCN's **default security list**: ingress should be **22/tcp only**. Remove anything else.
+     retry at a different hour. Capacity frees up during the day. Never pick another shape (the quota refuses it anyway).
+     Always Free Ampere is **2 OCPU and 12 GB in total** per tenancy.
+7. Networking → the VCN's **default security list**: ingress should be **22/tcp only**. Remove anything else. After §2a
+   it will be nothing at all.
 
 ## 2. SSH (Mac)
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/zonuly_oracle -C zonuly-oracle      # Claude can do this; paste the .pub into step 1.4
+ssh-keygen -t ed25519 -f ~/.ssh/zonuly_oracle -C zonuly-oracle      # Claude can do this; paste the .pub into §1 step 6
 cat >> ~/.ssh/config <<'CFG'
 Host zonuly
   HostName <VM public IP>
@@ -50,6 +72,22 @@ Host zonuly
 CFG
 ssh zonuly 'uname -m; lsb_release -ds'                                  # aarch64, Ubuntu 24.04
 ```
+
+### 2a. Take SSH off the public internet (after §3)
+From the start: keys only, no root login, no passwords (`50-zonuly-ssh.conf`), fail2ban's sshd jail (on by default in
+Ubuntu's package), and ufw allowing only 22/tcp. Then close 22 to the world:
+- **Tailscale (recommended, free Personal plan):** install the Tailscale app on the Mac and sign in. Then
+  `ssh zonuly 'sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh tailscale'`, open the login URL it prints, and point the
+  `HostName` in `~/.ssh/config` at the tailnet address it prints. Reconnect over Tailscale, then run
+  `sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh close`. It refuses unless your session already came in over Tailscale,
+  so it can't lock you out. Finally delete the 22/tcp rule from the VCN security list: the VM then has **no open
+  port** on the internet. The SSH tunnel to the API (§7) uses the same address.
+- **Without Tailscale:** `sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh allow <your IP>`, and set the security list's
+  source to `<your IP>/32`. Home connections in India often change address, and then you'd need the break-glass route.
+- **Break-glass:** set a long password for `ubuntu` (`sudo passwd ubuntu`), kept **only in your password manager**.
+  SSH still refuses passwords; the password works only on Oracle's serial console (*Instance → Console connection →
+  Launch Cloud Shell connection*), which reaches the VM even with every port closed. `lockdown-ssh.sh open` undoes the
+  lockdown from there.
 
 ## 3. Bootstrap (VM)
 ```bash
@@ -90,9 +128,19 @@ Read the summary: the steps ran, people and companies were written, and the only
    ssh zonuly 'sudo -u zonuly -H gh auth status'
    ```
    The scrapers' own `GITHUB_TOKEN` stays read-only. `apply_publish` keeps it away from `gh`.
-3. **Healthchecks** (healthchecks.io, free): create 4 checks and append their ping URLs to `/etc/zonuly/zonuly.env`:
+
+   **Why write access, and how it's fenced in.** The VM uploads three public release assets (`fresh.json.gz` every
+   30 min, `apply.json` and `demo.db.gz` daily). That's the Contents write. It also starts the deploy workflow after a
+   new snapshot, which is the Actions write. A deploy key can't do either: it is git-only, and a 230 MB snapshot can't
+   be committed (GitHub refuses files over 100 MB). The danger in Contents write is a push to `main`, which deploys to
+   Catalyst with its secrets. Close that whichever token you use: *Settings → Rules → Rulesets → New branch ruleset*,
+   target `main`, **Restrict deletions**, **Require a pull request before merging**, **Block force pushes**, and **leave the
+   bypass list empty**. A token without "Pull requests: write" then can't change `main` at all. Workflow files can't be
+   changed without the separate "Workflows" permission, which this token doesn't have. A narrower setup, with the
+   assets in a separate public data repo and the token scoped to it, is described in PLAN.md §9.
+3. **Healthchecks** (healthchecks.io, free): create 5 checks and append their ping URLs to `/etc/zonuly/zonuly.env`:
    `ZONULY_HC_TICK_FREE` (period 30 min, grace 30 min), `ZONULY_HC_AUDIT` (1 h, grace 30 min),
-   `ZONULY_HC_BACKUP` (1 day, grace 2 h), `ZONULY_HC_POLL_HOT` (3 h, grace 1 h).
+   `ZONULY_HC_BACKUP` (1 day, grace 2 h), `ZONULY_HC_BACKUP_VERIFY` (1 day, grace 2 h), `ZONULY_HC_POLL_HOT` (3 h, grace 1 h).
 4. **Backup remote:** on the Mac, `brew install rclone`, then `rclone authorize "drive" "" "drive.file"`. A browser
    opens; sign in to the Google account whose Drive will hold the backups. Copy the JSON token it prints. Then:
    ```bash
@@ -105,7 +153,23 @@ Read the summary: the steps ran, people and companies were written, and the only
    ```
    The `drive.file` scope means rclone can only see the files it created, not the rest of your Drive.
 
+   **Who holds the backup key, deliberately:** the password and salt sit on the VM (`/etc/zonuly/backup-crypt.env`, and
+   obscured, not encrypted, in zonuly's `rclone.conf`). The VM must encrypt every night, and it holds the plaintext
+   database anyway, so the key there adds no exposure. The encryption protects the **Drive copy**: a leaked Google
+   account or a Drive share shows only ciphertext. Someone with root on the VM has both the data and the key, which is
+   why §2a matters. The copy that lets you restore when the VM is gone lives in **your password manager**, apart from
+   the VM and the Mac. The Mac's `~/.config/zonuly/backup-crypt.env` is deleted once this step is done.
+
 ## 6. Cutover (the order matters)
+**What stops the Mac and the VM both running before you say go:**
+- The VM has **no timers until step 5**: bootstrap installs none, and the rehearsal is one tick run by hand on a copy.
+- The rehearsal runs **before any credential is on the VM** (§4 before §5). With no gh login, no IndexNow key and no Gmail
+  password, the VM can't upload the snapshot, `fresh.json.gz` or `apply.json`, can't ping search engines, and can't touch
+  the inbox. The CSV and the leads sheet are files written only when you run an export by hand.
+- From §5 to step 5 the VM holds credentials but runs nothing by itself. Don't run jobs there by hand until step 1 is done.
+- Mail can't go out from the VM at any point: every unit and the env file set `ZONULY_SENDING_DISABLED=1`, which makes
+  every send path refuse in code, whatever `outreach.send_mode` says.
+
 1. **Mac: stop everything.** `python scripts/run.py schedule uninstall --all`. It unloads every `com.zonuly` agent and
    moves the plists to `~/Library/LaunchAgents.zonuly-off/`, because launchd reloads its folder at login and that
    folder holds the send agent. Check: `launchctl list | grep -i zonuly` prints **nothing**. Wait until no job is
@@ -154,6 +218,11 @@ regenerates the units from `config.yaml`, and restarts the API and the Bluesky l
 lands the same way.
 
 ## 9. Backups and restoring
+Every morning at 06:10 IST, `zonuly-backup-verify` downloads the newest Drive copy, decrypts and decompresses it into a
+temp file, and fails unless it passes `integrity_check`, is at most 36 h old, and has at least 95 % of the live
+database's companies, contacts and jobs. Healthchecks (`ZONULY_HC_BACKUP_VERIFY`) emails you if it fails or doesn't run.
+With only 7 days kept, a bad copy is caught within a day, while six good ones are still there.
+
 Nightly at 00:30 IST, `zonuly-backup` makes the online copy, compresses it with zstd and verifies it (one local copy in
 `data/backups/`). Then `backup.sh` uploads it **encrypted** to Drive (`zonuly-backups/`), checks the size, and deletes Drive
 copies older than 7 days. The log line gives the compressed size: `grep uploaded /opt/zonuly/logs/backup.log | tail -1`.

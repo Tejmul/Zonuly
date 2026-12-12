@@ -173,8 +173,8 @@ updates, fail2ban for sshd. No secrets in the repo. `/etc/zonuly` is 0700.
 `make_demo_db.py` and `pick_snapshot.py`. It needs `gh` on the VM with release-upload and workflow-run rights (see credentials).
 
 ### 2.11 Oracle shape
-VM.Standard.A1.Flex, 2 OCPU / 12 GB, Ubuntu 24.04 arm64, 100 GB boot volume (Always Free allows 4 OCPU / 24 GB / 200 GB
-in total). If you get "Out of capacity": try the other availability domains, then 1 OCPU / 6 GB (enough), then retry
+VM.Standard.A1.Flex, 2 OCPU / 12 GB, Ubuntu 24.04 arm64, 100 GB boot volume (Always Free: 200 GB of block storage
+in total — corrected 2026-12-12 from Oracle's page: Always Free Ampere is 2 OCPU / 12 GB in total, exactly this VM). If you get "Out of capacity": try the other availability domains, then 1 OCPU / 6 GB (enough), then retry
 at off-peak hours. Your **home region is fixed at sign-up**: pick Mumbai or Hyderabad for latency to you, or any
 region with A1 capacity, since latency doesn't matter for scraping.
 
@@ -245,3 +245,25 @@ port 25 test, stopping at each checkpoint.
 - VM env: no X cookies, Apify or scrape.do keys; Zoho isn't used there. The Gmail app password is only read by the tick's
   reply check. It is left out unless he asks (`WITH_GMAIL=1`).
 - "Focus on the scrapers": every free scraper running today goes to the VM, Agent Reach included. Apify stays off.
+
+## 9. Review answers (2026-12-12, second round)
+**GitHub token.** The VM writes release assets (Contents) and starts the deploy workflow (Actions). A deploy key can't
+upload release assets, and the snapshot is over GitHub's 100 MB file limit for git. Options, narrowest first:
+1. **Data repo (narrowest):** a new public repo `Tejmul/zonuly-data` holds the release `public-data`. The token gets
+   Contents: write on **that repo only**, with no access to the code repo at all. Changes: `today10.publish.repo` →
+   zonuly-data (the three publishers read it); `scripts/pick_snapshot.py` reads the same; `snapshot.yml` gains a daily
+   cron deploy (≈10:30 IST), so no Actions permission is needed; `fresh_publish` takes its "since" from the live site's
+   `/api/health` `snapshot.built_at` instead of from the upload, so a late or failed deploy never drops fresh rows.
+   Needs Tejmul to create the repo. About one PR.
+2. **Code repo, Contents: write only:** the same cron and health change, the token on Tejmul/Zonuly with Contents only,
+   and a ruleset on `main` (PR required, no force push, no bypass). Someone on the VM could still replace the public
+   assets or push other branches, but not `main` or the workflows.
+3. **As built:** Contents + Actions on Tejmul/Zonuly, with the `main` ruleset (README §5.2).
+**SSH**: Tailscale, then no public port (`lockdown-ssh.sh`); an IP allowlist as the alternative; serial-console break-glass.
+**Backup key**: on the VM by design, for nightly encryption; the restore copy is in his password manager (README §5.4).
+**Refusals**: tested with the forbidden jobs switched on in config and installed twice; plus `ZONULY_SENDING_DISABLED`,
+enforced in every send path in code and set by every unit.
+**Failing tests**: 4, all stale after policy changes (name-shaped addresses refused 12-05, remote first 11-13, global
+remote 12-06). They cover the people queue order and address counting, not scheduling, sending or backups.
+**Budget**: quotas are the hard stop (README §1.3); a budget only warns.
+**Backups**: restored and checked every morning at 06:10 (`zonuly-backup-verify`).
