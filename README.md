@@ -286,7 +286,17 @@ python scripts/run.py health                         # every source: green / amb
 python scripts/run.py doctor                         # keys, switches, policy warnings
 python scripts/run.py research company "Acme AI"     # evidence-linked company research
 python scripts/run.py kg search "warmth"             # search the project knowledge graph
+python scripts/run.py schedule plan                  # every timed job: when (IST), budget, lock, loaded
 ```
+
+### Running 24/7
+
+The timetable is `config.yaml schedule:` (IST), and **one machine runs it at a time**. On the Mac, launchd:
+`run.py schedule install <job>`. On an always-on Oracle Cloud Always Free VM (Ampere, Ubuntu 24.04), systemd:
+`run.py schedule install --systemd --all` writes a service and timer per enabled job. Jobs that send mail or spend
+money are refused by name. `run.py schedule uninstall --all` takes every job off the machine it runs on (the cutover).
+Setup, cutover, logs, updates, encrypted off-box backups and rollback:
+[deploy/oracle/README.md](deploy/oracle/README.md). The reasons: [deploy/oracle/PLAN.md](deploy/oracle/PLAN.md).
 
 ---
 

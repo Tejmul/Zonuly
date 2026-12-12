@@ -230,3 +230,18 @@ port 25 test, stopping at each checkpoint.
 - A 1.7 GB DB on one boot volume: covered by the nightly off-box copy, so you'd lose at most a day.
 - The tick's `kg` step rewrites `knowledge/BRIEF.md` on the VM. `deploy.sh` discards those generated files before
   fast-forwarding.
+
+---
+
+## 8. Tejmul's answers (2026-12-12)
+- **Approved**, with one question: why is `referrals` excluded? It neither sends mail nor uses Apify. It is the old
+  standalone loop (`run.py referrals run`, off since 2026-10-23) over the same free people search the tick's people
+  step runs every 30 minutes (70 % of the tick, leads first), which the five `people.*` jobs extend (ATS postings,
+  GitHub, team pages, social bios, recompute). Referral scraping therefore runs 24/7 on the VM without it, so there
+  is nothing to split. Turning the loop on as well would mostly search the same companies twice.
+- `outreach.send_mode: dryrun`, a separate commit (5cf4892) with a test.
+- 7 days of encrypted backups in Google Drive: yes. Tell him the compressed size after the first upload.
+- He upgrades the account to Pay As You Go and sets a budget alert himself (README §1).
+- VM env: no X cookies, Apify or scrape.do keys; Zoho isn't used there. The Gmail app password is only read by the tick's
+  reply check. It is left out unless he asks (`WITH_GMAIL=1`).
+- "Focus on the scrapers": every free scraper running today goes to the VM, Agent Reach included. Apify stays off.
