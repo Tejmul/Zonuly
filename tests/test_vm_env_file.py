@@ -43,13 +43,15 @@ def test_the_parser_keeps_a_trailing_comment_like_systemd():
     assert systemd_env("A=1 # note\n# B=2\n;C=3\nD='x y'\n") == {"A": "1 # note", "D": "x y"}
 
 
-def _run(tmp_path, *, push="false", token=VM_TOKEN, token_file=True, extra=()):
+def _run(tmp_path, *, github="ok", token=VM_TOKEN, token_file=True, extra=()):
     fake = tmp_path / "bin"
     fake.mkdir(exist_ok=True)
     curl = fake / "curl"
-    # A stand-in for GitHub: FAKE_PUSH is what /repos/<repo> says about push; "fail" is a 401 / no network.
-    curl.write_text('#!/bin/sh\n[ "$FAKE_PUSH" = fail ] && exit 22\n'
-                    'printf \'{"permissions":{"push":%s}}\' "$FAKE_PUSH"\n')
+    # A stand-in for GitHub's status codes. FAKE_GITHUB: ok = a valid token granted no repo; granted = granted the
+    # repos (collaborators 200); fail = a bad token / no network (401 everywhere).
+    curl.write_text('#!/bin/sh\nfor a; do url="$a"; done\n'
+                    'case "$FAKE_GITHUB:$url" in fail:*) printf 401 ;; *:*/user) printf 200 ;;\n'
+                    '  granted:*/collaborators) printf 200 ;; *) printf 403 ;; esac\n')
     curl.chmod(curl.stat().st_mode | stat.S_IXUSR)
     mac_env = tmp_path / "mac.env"
     mac_env.write_text(f"GITHUB_TOKEN={MAC_TOKEN}\nOPENROUTER_API_KEY=sk-or-abc # trailing note\n"
@@ -60,7 +62,7 @@ def _run(tmp_path, *, push="false", token=VM_TOKEN, token_file=True, extra=()):
         tf = tmp_path / "vm-read-token.txt"
         tf.write_text(token + "\n")
         args += ["--github-read-token", str(tf)]
-    env = {"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(tmp_path), "FAKE_PUSH": push}
+    env = {"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(tmp_path), "FAKE_GITHUB": github}
     return subprocess.run([*args, *extra], capture_output=True, text=True, env=env, cwd=tmp_path)
 
 
@@ -100,9 +102,10 @@ def test_an_empty_token_file_is_refused(tmp_path):
     assert r.returncode != 0 and "GITHUB_TOKEN" not in r.stdout
 
 
-@pytest.mark.parametrize("push", ["true", "fail"])
-def test_a_pushing_or_unconfirmed_token_is_refused(tmp_path, push):
-    r = _run(tmp_path, push=push)
+@pytest.mark.parametrize("github", ["granted", "fail"])
+def test_a_token_granted_a_repo_or_unconfirmed_is_refused(tmp_path, github):
+    """Owner-role push flags prove nothing for a fine-grained token; being granted the repo at all is refused."""
+    r = _run(tmp_path, github=github)
     assert r.returncode != 0
     assert VM_TOKEN not in r.stdout
 

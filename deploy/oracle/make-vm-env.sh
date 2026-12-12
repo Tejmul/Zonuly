@@ -22,15 +22,17 @@ done
 token="$(tr -d ' \r\n' < "$read_token_file")"
 case "$token" in *[!A-Za-z0-9_]*|"") echo "$read_token_file does not look like a GitHub token" >&2; exit 1 ;; esac
 api="${ZONULY_GITHUB_API:-https://api.github.com}"
+# GitHub's repo "permissions" show the OWNER's role, not a fine-grained token's (checked 2026-12-12: a token granted
+# only zonuly-data still read push=true on both repos). What does tell: GET /repos/<r>/collaborators needs the token
+# to be GRANTED that repo (200) — public reads work without it. The read token must be granted neither repo.
+gh_code() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$api/$1" 2>/dev/null || echo 000; }
+[ "$(gh_code user)" = 200 ] || { echo "GitHub did not accept the read token (bad or expired token, or no network)" >&2; exit 1; }
 for repo in Tejmul/Zonuly Tejmul/zonuly-data; do
-  push="$(curl -fsS -H "Authorization: Bearer $token" "$api/repos/$repo" 2>/dev/null \
-          | python3 -c 'import json,sys; print(json.load(sys.stdin).get("permissions",{}).get("push", False))' 2>/dev/null || echo none)"
-  if [ "$push" = True ]; then echo "the read token can PUSH to $repo — make a read-only one" >&2; exit 1; fi
-  # Fail closed on the code repo: GitHub must answer, and answer push=false. The data repo may not exist yet.
-  if [ "$repo" = Tejmul/Zonuly ] && [ "$push" != False ]; then
-    echo "could not confirm the read token's access to $repo (bad token or no network)" >&2; exit 1
-  fi
-  echo "checked  GITHUB_TOKEN cannot push to $repo" >&2
+  case "$(gh_code "repos/$repo/collaborators")" in
+    403|404) echo "checked  GITHUB_TOKEN is not granted $repo (public reads only)" >&2 ;;
+    200) echo "the read token is GRANTED $repo — the VM's GITHUB_TOKEN must be granted no repository" >&2; exit 1 ;;
+    *) echo "could not confirm the read token's access to $repo" >&2; exit 1 ;;
+  esac
 done
 
 allow=(OPENROUTER_API_KEY EXA_API_KEY INDEXNOW_KEY)
