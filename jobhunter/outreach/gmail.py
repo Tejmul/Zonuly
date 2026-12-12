@@ -107,7 +107,10 @@ class SendingDisabled(GmailNotConfigured):
 
 
 def sending_disabled() -> bool:
-    return os.environ.get(SENDING_DISABLED_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    """True unless the switch is unset or explicitly off. Fails closed (2026-12-12 review): neither systemd's
+    EnvironmentFile= nor the .env loader strips a trailing "# comment", so "1  # no mail" arrives whole — any value
+    that is not plainly off counts as on."""
+    return os.environ.get(SENDING_DISABLED_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
 def refuse_if_disabled() -> None:

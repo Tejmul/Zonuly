@@ -122,7 +122,12 @@ def test_every_unit_forbids_sending_whatever_config_says():
     for n in schedule.systemd_jobs(None)[0]:
         units.update(schedule.systemd_units(n, schedule.JOBS[n], **U))
     units.update(schedule.api_unit(**U))
-    assert units and all("Environment=ZONULY_SENDING_DISABLED=1" in t for f, t in units.items() if f.endswith(".service"))
+    services = [t for f, t in units.items() if f.endswith(".service")]
+    assert services and all("Environment=ZONULY_SENDING_DISABLED=1" in t for t in services)
+    # EnvironmentFile= overrides Environment=, so every unit also refuses to START unless the switch it ends up
+    # with is exactly 1 (review 2026-12-12). $$ is systemd's literal $, so the shell sees ${ZONULY_SENDING_DISABLED}.
+    assert all(schedule.SENDING_GUARD in t for t in services)
+    assert 'test "$${ZONULY_SENDING_DISABLED}" = 1' in schedule.SENDING_GUARD
 
 
 def test_the_backup_is_restored_and_checked_every_morning_in_a_free_slot(tmp_path, monkeypatch):
