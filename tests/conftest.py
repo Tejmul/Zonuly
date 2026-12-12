@@ -78,3 +78,13 @@ def _no_research_cache_in_the_live_db(monkeypatch, tmp_path_factory):
 
     monkeypatch.setattr(cache, "DB_PATH", tmp_path_factory.mktemp("research_cache") / "cache.db")
     monkeypatch.setattr(cache, "_READY", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_model_ledger_in_the_live_db(monkeypatch, tmp_path_factory):
+    """No test reads or writes the live model-call ledger (llm_call, 2026-12-12): its counts gate the day's free
+    requests and now which models are skipped as withdrawn. Each test gets an empty ledger of its own."""
+    from jobhunter import openrouter
+
+    monkeypatch.setattr(openrouter, "DB_PATH", tmp_path_factory.mktemp("llm_ledger") / "llm.db")
+    monkeypatch.setattr(openrouter, "_READY", False)

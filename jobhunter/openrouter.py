@@ -377,6 +377,25 @@ def configured() -> bool:
 #: Models that answered "gone" in this process; skipped until the process restarts.
 _DEAD: set[str] = set()
 
+#: 404 texts meaning OpenRouter has WITHDRAWN the model (not a refusal of one call). 2026-12-12: from 11-25 to 12-12
+#: every tick (each a new process, so _DEAD forgot) spent a request on each withdrawn model in turn, ~30 a day,
+#: and no call succeeded for 18 days.
+_WITHDRAWN_TEXT = ("no longer available", "unavailable for free")
+
+
+def _withdrawn_today() -> set[str]:
+    """Models OpenRouter called withdrawn today (UTC), from the call ledger: skipped without a request until
+    tomorrow, when they are tried once more in case the roster changed back."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    where = " OR ".join("error LIKE ?" for _ in _WITHDRAWN_TEXT)
+    try:
+        with _conn() as conn:
+            rows = conn.execute(f"SELECT DISTINCT model FROM llm_call WHERE ok = 0 AND REPLACE(ts, ' ', 'T') >= ? "
+                                f"AND ({where})", (today, *[f"%{t}%" for t in _WITHDRAWN_TEXT])).fetchall()
+        return {r[0] for r in rows}
+    except sqlite3.Error:
+        return set()
+
 
 # ZONULY ▸ ai model call · llm ▸ ai models · openrouter ▸ openrouter.models_for(): The alias's ranked models, the ones known dead in this process moved last.
 def models_for(alias: str) -> list[str]:
@@ -455,6 +474,14 @@ def complete(
     hands over to the next; the last failure is raised so the caller decides. Never
     retries the same model."""
     chain = [model] if model else models_for(alias)
+    if not model:
+        gone = _withdrawn_today()
+        live = [m for m in chain if m not in gone]
+        if not live:
+            raise LLMUnavailable(
+                f"every model for '{alias}' was withdrawn by OpenRouter today ({', '.join(chain)}) — no request "
+                "spent. Rebuild llm.aliases in config.yaml from `python scripts/run.py models list --free`")
+        chain = live
     last: Exception | None = None
     for i, model_id in enumerate(chain):
         try:

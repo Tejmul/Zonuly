@@ -25,23 +25,30 @@ openrouter:
   # a ranked chain; a call moves down it when a model is gone or rate-limited. Probed that
   # day for clean JSON: laguna-s-2.1 and nemotron-3-super ~4s, dots-3-note ~8s; gemma-4
   # and apodex were at their free ceiling, inkling is gated (403).
+  # 2026-12-12: no call had succeeded since 2026-11-24. laguna-s-2.1, dots-3-note and apodex-1.1-mini were withdrawn
+  # (404 "no longer available"), nemotron-3-super went paid-only, gemma-4-31b answers 429. Rebuilt from the free
+  # roster that day (`models list --free` + each :free model's /endpoints): muse-ember-1.1 (Meta + Google serving),
+  # flint-v1.1, nemotron-3.5-super-vl and gemma-4-26b-a4b, all JSON-capable, 100 % uptime in the last 30 min.
+  # A model OpenRouter calls withdrawn is skipped for the rest of the UTC day (openrouter._withdrawn_today).
   aliases:
     cheap:
-    - poolside/laguna-s-2.1:free
-    - nvidia/nemotron-3-super-120b-a12b:free
-    - dots-studio/dots-3-note-preview:free
+    - meta/muse-ember-1.1:free
+    - recursive/flint-v1.1:free
+    - google/gemma-4-26b-a4b-it:free
+    - nvidia/nemotron-3.5-super-vl:free
     - google/gemma-4-31b-it:free
-    - apodex/apodex-1.1-mini:free
     judge:
-    - nvidia/nemotron-3-super-120b-a12b:free
-    - poolside/laguna-s-2.1:free
+    - meta/muse-ember-1.1:free
+    - nvidia/nemotron-3.5-super-vl:free
+    - recursive/flint-v1.1:free
+    - google/gemma-4-26b-a4b-it:free
     - google/gemma-4-31b-it:free
-    - dots-studio/dots-3-note-preview:free
     writer:
-    - nvidia/nemotron-3-super-120b-a12b:free
+    - meta/muse-ember-1.1:free
+    - nvidia/nemotron-3.5-super-vl:free
+    - google/gemma-4-26b-a4b-it:free
+    - recursive/flint-v1.1:free
     - google/gemma-4-31b-it:free
-    - poolside/laguna-s-2.1:free
-    - dots-studio/dots-3-note-preview:free
   requests_per_minute: 18
   daily_inr_cap: 100
   monthly_inr_cap: 2500
