@@ -97,7 +97,9 @@ jobs:
         run: |
           sudo sed -i 's/^ZONULY_SENDING_DISABLED=1$/ZONULY_SENDING_DISABLED=1 # an inline comment systemd keeps/' /etc/zonuly/zonuly.env
           if sudo systemctl start zonuly-audit.service; then echo "::error::the unit started with a bad switch"; exit 1; fi
-          sudo journalctl -u zonuly-audit.service -n 20 --no-pager | grep -q 'refusing to start'
+          # the guard's message goes where the unit's stderr goes: the job's own log, which the watchdog reads
+          sudo tail -5 /opt/zonuly/logs/audit-run.log | grep 'refusing to start'
+          systemctl show zonuly-audit.service -p Result --value | grep -qx exit-code
           sudo sed -i 's/^ZONULY_SENDING_DISABLED=.*/ZONULY_SENDING_DISABLED=0/' /etc/zonuly/zonuly.env
           if sudo systemctl start zonuly-audit.service; then echo "::error::the unit started with the switch off"; exit 1; fi
           echo "refused both times"
