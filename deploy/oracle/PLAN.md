@@ -268,3 +268,43 @@ enforced in every send path in code and set by every unit.
 remote 12-06). They cover the people queue order and address counting, not scheduling, sending or backups.
 **Budget**: quotas are the hard stop (README §1.3); a budget only warns.
 **Backups**: restored and checked every morning at 06:10 (`zonuly-backup-verify`).
+
+## 10. Publishing to Tejmul/zonuly-data (token option 1) — PLAN, waiting for Tejmul's OK
+
+**Status 2026-12-12:** Tejmul created `Tejmul/zonuly-data` and a fine-grained token granted **only that repo**
+(expires 2027-03-12, kept at `~/zonuly-gh-token.txt` on the Mac). Nothing below is built. It changes where the public
+demo reads its data, which the brief put out of scope ("Don't change the Catalyst/Vercel demo setup"), so it waits for
+his OK.
+
+**Why:** with this token the VM can't push code, change workflows or start runs in `Tejmul/Zonuly`. The worst a
+stolen copy can do is replace the public data files, which the next publish overwrites.
+
+**What changes:**
+1. `config.yaml today10.publish.repo: Tejmul/zonuly-data`. This one key moves the three uploads (`fresh.json.gz`
+   every 30 min, `apply.json`, `demo.db.gz`) and the public instance's reads of `fresh.json.gz`. They all build
+   their URL from it (`apply_publish.REPO`).
+2. `scripts/pick_snapshot.py` reads the repo from the same config key, not its own `REPO = "Tejmul/Zonuly"`.
+3. **The deploy starts on a timer, not from the VM.** Add `schedule: cron: "30 4 * * *"` (10:00 IST) to
+   `.github/workflows/snapshot.yml`. The snapshot publish runs 08:12–09:02 IST at most. `snapshot_publish` stops
+   calling `gh workflow run` (config `start_workflow: false`), because the VM's token has no access to
+   `Tejmul/Zonuly`. The deploy job, pick_snapshot and smoke stay as they are.
+4. **The fresh file's "since" comes from what the public instance actually serves.** Today it is stamped when the
+   workflow is *started*, which the VM can no longer do. `fresh_publish.since()` reads `snapshot.built_at` from the
+   public `/api/health` (it was 2026-12-11T16:49:53Z), and falls back to the stored stamp, then to FALLBACK_HOURS.
+   Taking it from the live instance is more exact: a deploy that failed or ran late no longer leaves a gap.
+5. A one-off, by hand, with his OK: create the release `public-data` in `Tejmul/zonuly-data`, then copy today's
+   three assets into it, so the public instance has something to read before the first VM publish.
+6. Tests: the URLs follow the config key; pick_snapshot reads it; `since()` prefers the health value; the
+   cron is in the workflow; `snapshot_publish` doesn't start the workflow when told not to.
+
+**Order:** merge 1–4 together, and do 5 before that deploy, so the public instance never points at an empty
+release. The old assets in `Tejmul/Zonuly` stay where they are (deleting needs his OK), unused.
+
+**Limits:**
+- The demo updates once a day at 10:00 IST instead of right after the publish, about an hour later than today.
+- GitHub turns off scheduled workflows in a public repo after 60 days without a commit. The runbook says to
+  re-enable it from the Actions tab if that happens; the fresh file keeps the jobs current meanwhile.
+
+**Tokens on the VM after this:** `gh auth login` gets this zonuly-data token (publishing). The scrapers'
+`GITHUB_TOKEN` is a **second** token granted no repository: public repositories, read-only.
+`make-vm-env.sh --github-read-token` refuses any token that is granted either repo.
