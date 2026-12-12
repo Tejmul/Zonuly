@@ -75,7 +75,7 @@ ssh zonuly 'uname -m; lsb_release -ds'                                  # aarch6
 ```
 
 ### 2a. Take SSH off the public internet (after §3) — required
-From the start: keys only, no root login, no passwords (`50-zonuly-ssh.conf`), and fail2ban's sshd jail (on by default in
+From the start: keys only, no root login, no passwords (`01-zonuly-ssh.conf`), and fail2ban's sshd jail (on by default in
 Ubuntu's package). **No ufw.** Oracle's Ubuntu image has its own firewall: iptables rules in `/etc/iptables/rules.v4`
 (and `.v6`), loaded at boot by netfilter-persistent, which accept 22/tcp from anywhere and reject the rest. Oracle
 advises against turning ufw on over them, and removing a ufw rule wouldn't close 22 anyway. `lockdown-ssh.sh` edits

@@ -78,8 +78,16 @@ as_z "$UV" tool list 2>/dev/null | grep -q '^yt-dlp ' || as_z "$UV" tool install
 grep -qs '"exa"' "$ZHOME/.mcporter/mcporter.json" || as_z mcporter config add exa https://mcp.exa.ai/mcp --scope home
 
 say "ssh: keys only"
-install -m 644 "$CODE/deploy/oracle/files/50-zonuly-ssh.conf" /etc/ssh/sshd_config.d/50-zonuly-ssh.conf
+# 01-: sshd keeps the first value it reads and Ubuntu's 50-cloud-init.conf may allow passwords (CI rehearsal 2026-12-12)
+install -m 644 "$CODE/deploy/oracle/files/01-zonuly-ssh.conf" /etc/ssh/sshd_config.d/01-zonuly-ssh.conf
+rm -f /etc/ssh/sshd_config.d/50-zonuly-ssh.conf                    # the old name, read too late to count
+install -d -m 755 /run/sshd
 sshd -t && { systemctl reload ssh 2>/dev/null || systemctl restart ssh; }
+eff="$(sshd -T)"
+for want in "passwordauthentication no" "kbdinteractiveauthentication no" "permitrootlogin no"; do
+  grep -qx "$want" <<<"$eff" || { echo "!! sshd does not end up with '$want' — check /etc/ssh/sshd_config.d/"; exit 1; }
+done
+echo "sshd: keys only, no root login (checked with sshd -T)"
 
 say "firewall: Oracle's own iptables rules (22/tcp + a final REJECT); no ufw — Oracle advises against it on its images"
 if [ -f /etc/iptables/rules.v4 ]; then
