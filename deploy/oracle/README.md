@@ -34,10 +34,15 @@ the old `referrals` / `shortlist` loops, which duplicate the people jobs. They a
    ```
    zero compute-core quotas in tenancy
    set compute-core quota standard-a1-core-count to 2 in tenancy
+   set compute-core quota standard-a1-core-regional-count to 2 in tenancy
    zero compute-memory quotas in tenancy
    set compute-memory quota standard-a1-memory-count to 12 in tenancy
+   set compute-memory quota standard-a1-memory-regional-count to 12 in tenancy
    set block-storage quota total-storage-gb to 200 in tenancy
    ```
+   A1 has two limits, one per availability domain and one per region (`…-regional-count`), and the `zero` lines zero
+   both. Without the two `regional` lines every launch fails with `QuotaExceeded … standard-a1-core-regional-count`
+   (2026-12-13, the first launch). A quota change takes a minute or two to apply.
    That allows only what Always Free gives (2 Ampere OCPUs, 12 GB, 200 GB of boot plus block volume) and refuses every
    other shape, so an "out of capacity" detour can't land on a paid one. The A1 quotas are per availability domain.
    Mumbai and Hyderabad have one AD each; in a region with several, add `where request.ad = '<the AD name>'` to the two
