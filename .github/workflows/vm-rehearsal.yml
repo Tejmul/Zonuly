@@ -65,6 +65,7 @@ jobs:
 
       - name: every unit, checked by systemd
         run: |
+          cd /opt/zonuly   # import the VM's copy of the code, as run.py does there — not the runner's checkout
           sudo /opt/zonuly/.venv/bin/python - <<'EOF'
           from pathlib import Path
           from jobhunter import schedule
@@ -72,6 +73,7 @@ jobs:
           print({k: v for k, v in out.items() if k != "units"})
           EOF
           ls /tmp/units
+          ! grep -l '/home/runner' /tmp/units/*
           test "$(ls /tmp/units/*.timer | wc -l)" -ge 20
           sudo systemd-analyze verify /tmp/units/*.service /tmp/units/*.timer
 
