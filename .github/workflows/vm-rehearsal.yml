@@ -53,6 +53,7 @@ jobs:
           test "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -ge 24
           sudo -u zonuly env -i HOME=/var/lib/zonuly PATH=/var/lib/zonuly/.local/bin:/usr/local/bin:/usr/bin:/bin mcporter --version
           sudo -u zonuly -H grep -q '"exa"' /var/lib/zonuly/.mcporter/mcporter.json
+          sudo install -d -m 755 /run/sshd    # exists once sshd has run, as it has on the VM you SSH into
           sudo sshd -T | grep -qx 'passwordauthentication no'
           sudo sshd -T | grep -qx 'permitrootlogin no'
 
