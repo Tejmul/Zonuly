@@ -12,7 +12,7 @@
 # The VM's firewall is Oracle's own iptables rules (/etc/iptables/rules.v4 + rules.v6, loaded at boot by
 # netfilter-persistent), which accept 22 from anywhere. Oracle warns against ufw on these images, so this edits
 # those rules — live and in the files — through ssh_rules.py, and leaves every other rule as it is.
-# Keys only, no root login (50-zonuly-ssh.conf) and fail2ban's sshd jail stay on in every mode.
+# Keys only, no root login (01-zonuly-ssh.conf) and fail2ban's sshd jail stay on in every mode.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -8,6 +8,7 @@
 # (deploy/oracle/README.md), so the Mac and this VM never run the schedule at the same time.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+cd /   # commands run as zonuly must not start in the caller's directory, which zonuly cannot read (CI rehearsal)
 
 REPO_URL="${REPO_URL:-https://github.com/Tejmul/Zonuly.git}"
 BRANCH="${BRANCH:-main}"
@@ -18,7 +19,10 @@ AGENT_REACH_URL="${AGENT_REACH_URL:-https://github.com/Panniantong/Agent-Reach/a
 MCPORTER_VERSION="${MCPORTER_VERSION:-0.13.13}"
 export DEBIAN_FRONTEND=noninteractive
 say() { printf '\n== %s\n' "$*"; }
-as_z() { sudo -u "$ZUSER" -H "$@"; }
+# As the zonuly user with a clean, fixed environment — the same HOME and PATH its systemd units get. (CI rehearsal,
+# 2026-12-12: with the caller's environment leaking through sudo, the uv installer wrote to the caller's ~/.config.)
+as_z() { sudo -u "$ZUSER" env -i HOME="$ZHOME" USER="$ZUSER" LANG=C.UTF-8 \
+           PATH="$ZHOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 
 say "timezone Asia/Kolkata (the code reads the clock as IST; PLAN.md §2.5)"
 timedatectl set-timezone Asia/Kolkata
@@ -35,11 +39,13 @@ if ! command -v gh >/dev/null; then
     > /etc/apt/sources.list.d/github-cli.list
   apt-get update -q && apt-get install -y -q gh
 fi
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+# mcporter 0.13.13 requires Node >= 24 (CI rehearsal 2026-12-12: Node 22 only warned at install, EBADENGINE)
+# The apt Node in /usr/bin, by path: another node earlier on PATH (/usr/local/bin on CI runners) must not decide.
+if ! [ -x /usr/bin/node ] || [ "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -lt 24 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
   apt-get install -y -q nodejs
 fi
-command -v mcporter >/dev/null || npm install -g "mcporter@${MCPORTER_VERSION}"
+[ -x /usr/bin/mcporter ] || PATH="/usr/bin:$PATH" /usr/bin/npm install -g --prefix /usr "mcporter@${MCPORTER_VERSION}"
 
 say "account $ZUSER, $CODE, $ZHOME, /etc/zonuly"
 id "$ZUSER" >/dev/null 2>&1 || useradd --system --home-dir "$ZHOME" --create-home --shell /usr/sbin/nologin "$ZUSER"
@@ -60,7 +66,8 @@ else
   as_z git clone -q --branch "$BRANCH" "$REPO_URL" "$CODE"
 fi
 install -d -o "$ZUSER" -g "$ZUSER" "$CODE/logs" "$CODE/data"
-[ -e "$CODE/.env" ] || ln -s /etc/zonuly/zonuly.env "$CODE/.env"   # manual CLI runs see the same secrets
+# manual CLI runs see the same secrets. -L too: the link dangles until the secrets go in (§5), and -e follows it
+[ -e "$CODE/.env" ] || [ -L "$CODE/.env" ] || ln -s /etc/zonuly/zonuly.env "$CODE/.env"
 
 say "python env (uv sync --frozen)"
 as_z env -C "$CODE" "$UV" sync --frozen
@@ -71,8 +78,16 @@ as_z "$UV" tool list 2>/dev/null | grep -q '^yt-dlp ' || as_z "$UV" tool install
 grep -qs '"exa"' "$ZHOME/.mcporter/mcporter.json" || as_z mcporter config add exa https://mcp.exa.ai/mcp --scope home
 
 say "ssh: keys only"
-install -m 644 "$CODE/deploy/oracle/files/50-zonuly-ssh.conf" /etc/ssh/sshd_config.d/50-zonuly-ssh.conf
+# 01-: sshd keeps the first value it reads and Ubuntu's 50-cloud-init.conf may allow passwords (CI rehearsal 2026-12-12)
+install -m 644 "$CODE/deploy/oracle/files/01-zonuly-ssh.conf" /etc/ssh/sshd_config.d/01-zonuly-ssh.conf
+rm -f /etc/ssh/sshd_config.d/50-zonuly-ssh.conf                    # the old name, read too late to count
+install -d -m 755 /run/sshd
 sshd -t && { systemctl reload ssh 2>/dev/null || systemctl restart ssh; }
+eff="$(sshd -T)"
+for want in "passwordauthentication no" "kbdinteractiveauthentication no" "permitrootlogin no"; do
+  grep -qx "$want" <<<"$eff" || { echo "!! sshd does not end up with '$want' — check /etc/ssh/sshd_config.d/"; exit 1; }
+done
+echo "sshd: keys only, no root login (checked with sshd -T)"
 
 say "firewall: Oracle's own iptables rules (22/tcp + a final REJECT); no ufw — Oracle advises against it on its images"
 if [ -f /etc/iptables/rules.v4 ]; then

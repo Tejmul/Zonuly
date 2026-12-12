@@ -1,0 +1,111 @@
+name: vm-rehearsal
+
+# The Oracle VM's setup, rehearsed on the same OS and CPU before the VM exists (2026-12-12): GitHub's free
+# ubuntu-24.04-arm runner is Ubuntu 24.04 on arm64, like the Always Free Ampere A1 shape. It runs bootstrap.sh on the
+# branch under test (twice: it must be safe to re-run), writes every systemd unit, has systemd check them, starts the
+# API and one real job under systemd, and proves a unit refuses to start when the sending switch is not exactly 1.
+# No secret is used and no timer is enabled, so nothing is scraped, published or mailed from here.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - deploy/oracle/**
+      - jobhunter/schedule.py
+      - .github/workflows/vm-rehearsal.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: make the runner look like Oracle's image (sshd; no runner-installed Node in /usr/local)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q openssh-server
+          sudo rm -f /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+          ! command -v node || node --version
+
+      - name: bootstrap.sh
+        run: sudo env BRANCH="$BRANCH" bash deploy/oracle/bootstrap.sh
+
+      - name: bootstrap.sh again (idempotent)
+        run: sudo env BRANCH="$BRANCH" bash deploy/oracle/bootstrap.sh
+
+      - name: what bootstrap left
+        run: |
+          set -x
+          timedatectl show -p Timezone --value | grep -qx Asia/Kolkata
+          id zonuly
+          test -x /opt/zonuly/.venv/bin/python
+          test -L /opt/zonuly/.env
+          for t in uv agent-reach yt-dlp; do sudo -u zonuly -H test -x "/var/lib/zonuly/.local/bin/$t"; done
+          command -v gh node mcporter rclone sqlite3 zstd
+          test "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -ge 24
+          sudo -u zonuly env -i HOME=/var/lib/zonuly PATH=/var/lib/zonuly/.local/bin:/usr/local/bin:/usr/bin:/bin mcporter --version
+          sudo -u zonuly -H grep -q '"exa"' /var/lib/zonuly/.mcporter/mcporter.json
+          sudo install -d -m 755 /run/sshd    # exists once sshd has run, as it has on the VM you SSH into
+          sudo sshd -T | grep -qx 'passwordauthentication no'
+          sudo sshd -T | grep -qx 'permitrootlogin no'
+
+      - name: an env file the way make-vm-env.sh writes it (no secrets)
+        run: |
+          printf '%s\n' '# rehearsal' 'ZONULY_DB_PATH=/var/lib/zonuly/jobhunter.db' \
+            '# no mail leaves the VM' 'ZONULY_SENDING_DISABLED=1' \
+            | sudo install -o zonuly -g zonuly -m 600 /dev/stdin /etc/zonuly/zonuly.env
+
+      - name: every unit, checked by systemd
+        run: |
+          cd /opt/zonuly   # import the VM's copy of the code, as run.py does there — not the runner's checkout
+          sudo /opt/zonuly/.venv/bin/python - <<'EOF'
+          from pathlib import Path
+          from jobhunter import schedule
+          out = schedule.install_systemd(None, unit_dir=Path("/tmp/units"))
+          print({k: v for k, v in out.items() if k != "units"})
+          EOF
+          ls /tmp/units
+          ! grep -l '/home/runner' /tmp/units/*
+          test "$(ls /tmp/units/*.timer | wc -l)" -ge 20
+          sudo systemd-analyze verify /tmp/units/*.service /tmp/units/*.timer
+
+      - name: the API under systemd answers on 127.0.0.1 only
+        run: |
+          sudo cp /tmp/units/zonuly-api.service /etc/systemd/system/ && sudo systemctl daemon-reload
+          sudo systemctl start zonuly-api.service
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8000/api/health && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8000/api/health | head -c 300; echo
+          ! sudo ss -ltnp | grep ':8000' | grep -v '127.0.0.1'
+
+      - name: one real job under systemd (the hourly audit), as the zonuly user
+        run: |
+          sudo cp /tmp/units/zonuly-audit.service /etc/systemd/system/ && sudo systemctl daemon-reload
+          sudo systemctl start zonuly-audit.service || true
+          systemctl show zonuly-audit.service -p Result -p ExecMainStatus
+          systemctl show zonuly-audit.service -p Result --value | grep -qx success
+          sudo tail -20 /opt/zonuly/logs/audit-run.log
+
+      - name: a unit refuses to start when the sending switch is not exactly 1
+        run: |
+          sudo sed -i 's/^ZONULY_SENDING_DISABLED=1$/ZONULY_SENDING_DISABLED=1 # an inline comment systemd keeps/' /etc/zonuly/zonuly.env
+          if sudo systemctl start zonuly-audit.service; then echo "::error::the unit started with a bad switch"; exit 1; fi
+          # the guard's message goes where the unit's stderr goes: the job's own log, which the watchdog reads
+          sudo tail -5 /opt/zonuly/logs/audit-run.log | grep 'refusing to start'
+          systemctl show zonuly-audit.service -p Result --value | grep -qx exit-code
+          sudo sed -i 's/^ZONULY_SENDING_DISABLED=.*/ZONULY_SENDING_DISABLED=0/' /etc/zonuly/zonuly.env
+          if sudo systemctl start zonuly-audit.service; then echo "::error::the unit started with the switch off"; exit 1; fi
+          echo "refused both times"
+
+      - name: logs on failure
+        if: failure()
+        run: |
+          sudo journalctl -u 'zonuly-*' -n 200 --no-pager || true
+          sudo tail -50 /opt/zonuly/logs/*.log || true
