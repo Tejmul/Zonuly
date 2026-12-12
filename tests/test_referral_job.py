@@ -23,6 +23,11 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(referrals, "_log_run", lambda *a, **k: None)
     from jobhunter.contacts import names
     monkeypatch.setattr(names, "github_pass", lambda *a, **k: {})     # no network in tests
+    # the queues read companies after their session closes, so db.is_remote_company would look them up
+    # in this process's own database (under pytest, the live jobhunter.db): point it at the test one
+    from jobhunter import db
+    real = db.remote_company_ids
+    monkeypatch.setattr(db, "remote_company_ids", lambda max_age_s=900.0, bind=None: real(0, bind=eng))
     return eng
 
 
