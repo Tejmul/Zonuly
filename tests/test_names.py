@@ -7,7 +7,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from jobhunter import guardrails as g
 from jobhunter.contacts import names
-from jobhunter.db import Company, Contact, ExtractionReject, ExtractionWrite
+from jobhunter.db import Company, Contact, EmailCheck, ExtractionReject, ExtractionWrite
 from jobhunter.outreach import compose
 
 SARVAM = Company(id=54, name="Sarvam AI", domain="sarvam.ai", email_pattern="{first}")
@@ -102,32 +102,51 @@ def _c(**kw) -> Contact:
 
 
 def test_backfill_names_demotes_and_repairs(eng):
+    """Under the address-proof rules (2026-12-05): only a proved address reaches contact.email, so
+    backfill names proved addresses and demotes a proved inbox. An escaped scraper address
+    ("u003e…") is refused at the write and recorded; it never reaches backfill to be repaired."""
+    with Session(eng) as s:
+        for addr, by in [("ankush@sarvam.ai", "reacher"), ("adityachaudhary@sarvam.ai", "reacher"),
+                         ("kept@sarvam.ai", "delivered"), ("accommodations@benchling.com", "reacher"),
+                         ("lawschools@sarvam.ai", "reacher")]:
+            s.add(EmailCheck(address=addr, verdict="safe", source=by))
+        s.commit()
     with Session(eng) as s:
         s.add_all([
             _c(company_id=54, email="ankush@sarvam.ai", handle="ankush566", github="https://github.com/ankush566"),
-            _c(company_id=54, email="adityachaudhary@sarvam.ai", handle="adityachaudhary-sarvam"),
-            _c(company_id=54, email="kept@sarvam.ai", name="Kept Name", name_source="linkedin"),
-            _c(company_id=58, email="u003csupport@benchling.com", source="site", affiliation="likely-current"),
-            _c(company_id=58, email="accommodations@benchling.com", source="site", affiliation="likely-current"),
+            _c(company_id=54, email="adityachaudhary@sarvam.ai", handle="adityachaudhary-sarvam",
+               github="https://github.com/adityachaudhary-sarvam"),
+            # name-shaped (kept@ for "Kept Name") is allowed only because mail to it was delivered
+            _c(company_id=54, email="kept@sarvam.ai", name="Kept Name", name_source="linkedin",
+               email_verified_by="delivered", github="https://github.com/kept"),
+            _c(company_id=58, email="accommodations@benchling.com", source="site", affiliation="likely-current",
+               email_source="page", email_proof_url="https://benchling.com/careers"),
+            _c(company_id=58, email="u003csupport@benchling.com", source="site", affiliation="likely-current",
+               email_source="page", email_proof_url="https://benchling.com/x"),
             _c(company_id=58, email="u003ejenn.priske@benchling.com", source="site", affiliation="generic",
-               email_kind="generic", research_notes="address published at https://benchling.com/team"),
+               email_kind="generic", email_source="page", email_proof_url="https://benchling.com/team"),
         ])
         s.commit()
+        refused = {r.value for r in s.exec(select(ExtractionReject)).all() if r.field == "contact.email"}
+        assert {"u003csupport@benchling.com", "u003ejenn.priske@benchling.com"} <= refused
+        stored = {p.email for p in s.exec(select(Contact)).all()} - {None}
+        assert not any(a.startswith("u003") for a in stored)
     out = names.backfill(sessions=lambda: Session(eng))
-    assert out["address"] == 1 and out["address_first"] == 1 and out["junk"] == 2 and out["repaired"] == 2
+    assert out["address"] == 1 and out["address_first"] == 1 and out["junk"] == 1 and out["repaired"] == 0
     with Session(eng) as s:
-        by = {p.email: p for p in s.exec(select(Contact)).all()}
+        by = {p.email: p for p in s.exec(select(Contact)).all() if p.email}
         assert (by["ankush@sarvam.ai"].name, by["ankush@sarvam.ai"].name_source) == ("Ankush", "address-first")
         assert by["adityachaudhary@sarvam.ai"].name == "Aditya Chaudhary"
         assert by["kept@sarvam.ai"].name == "Kept Name"                    # never overwritten
-        assert by["support@benchling.com"].affiliation == "generic"
         assert by["accommodations@benchling.com"].affiliation == "generic"
-        jenn = by["jenn.priske@benchling.com"]
-        assert jenn.name == "Jenn Priske" and jenn.affiliation == "likely-current" and jenn.email_kind == "company"
         fields = {w.field for w in s.exec(select(ExtractionWrite)).all()}
-        assert {"contact.name", "contact.first_name", "contact.email"} <= fields
+        assert {"contact.name", "contact.first_name"} <= fields
     with Session(eng) as s:
-        s.add(_c(company_id=54, email="lawschools@sarvam.ai", name="Lawschools", name_source="address-first"))
+        law = _c(company_id=54, email="lawschools@sarvam.ai", github="https://github.com/lawschools")
+        s.add(law)
+        s.commit()
+        law.name, law.name_source = "Lawschools", "address-first"          # what an older, looser rule wrote
+        s.add(law)
         s.commit()
     assert names.backfill(sessions=lambda: Session(eng))["cleared"] == 1     # a tightened rule takes it back
     again = names.backfill(sessions=lambda: Session(eng))

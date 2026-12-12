@@ -23,6 +23,11 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(referrals, "_log_run", lambda *a, **k: None)
     from jobhunter.contacts import names
     monkeypatch.setattr(names, "github_pass", lambda *a, **k: {})     # no network in tests
+    # the queues read companies after their session closes, so db.is_remote_company would look them up
+    # in this process's own database (under pytest, the live jobhunter.db): point it at the test one
+    from jobhunter import db
+    real = db.remote_company_ids
+    monkeypatch.setattr(db, "remote_company_ids", lambda max_age_s=900.0, bind=None: real(0, bind=eng))
     return eng
 
 
@@ -66,6 +71,16 @@ def _world(engine) -> dict[str, int]:
     return ids
 
 
+def _delivered(s: Session, people: list[Contact]) -> list[Contact]:
+    """The fixture's addresses were delivered to: record that the way the system does (a `safe`
+    email_check from "delivered"), or the address hook moves them to email_unverified (2026-10-30)."""
+    for p in people:
+        if p.email:
+            s.add(EmailCheck(address=p.email, verdict="safe", source="delivered"))
+    s.flush()                                   # the hook looks the check up before the contacts land
+    return people
+
+
 def test_queue_order_is_bengaluru_then_hyderabad_then_india_then_remote_star_first(engine, monkeypatch):
     monkeypatch.setattr(referrals, "ONLY", ())          # every bucket
     ids = _world(engine)
@@ -83,13 +98,22 @@ def test_skip_at_target_touched_rested_and_excluded(engine):
     assert ids["abroad"] not in q                    # not India, not a remote target
     assert ids["blr"] in q                           # 2 ready is short of 3
     assert ids["blr_hi"] not in referrals.cycle_queue(exclude={ids["blr_hi"]})
-    # a company short of an address is still due even with 3 ready
+    # 3 ready now. The fixture's 2 addresses carry no mail-server check, so the address hook keeps
+    # them as found hints on email_unverified (2026-10-30). The queue counts a found address
+    # (guardrails.ready_counts; found addresses go in the CSV since 2026-12-06), so the company is
+    # at target; refer_company's own count is proved addresses only, so it would still look for one.
     with Session(engine) as s:
         for p in _ready(ids["blr"], 1, email=False, start=5):
             s.add(p)
         s.commit()
-    assert referrals._counts(ids["blr"]) == (3, 2)
+    assert referrals._counts(ids["blr"]) == (3, 0)
     assert ids["blr"] not in referrals.cycle_queue()
+    # a delivered address is proved, and refer_company's count sees it
+    with Session(engine) as s:
+        for p in _delivered(s, _ready(ids["blr"], 1, start=6)):
+            s.add(p)
+        s.commit()
+    assert referrals._counts(ids["blr"]) == (4, 1)
 
 
 def test_claims_keep_the_tick_and_the_job_off_each_other(engine):

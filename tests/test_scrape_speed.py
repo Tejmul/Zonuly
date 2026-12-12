@@ -11,8 +11,8 @@ from datetime import datetime, timedelta
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
-from jobhunter import referrals, tick
-from jobhunter.db import Company, CompanyDecision, EmailCheck, get_setting, set_setting
+from jobhunter import db, referrals, tick
+from jobhunter.db import Company, CompanyDecision, EmailCheck, Job, get_setting, set_setting
 from jobhunter.research import web
 
 
@@ -23,6 +23,10 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setattr(referrals, "get_session", lambda: Session(eng))
     monkeypatch.setattr(referrals, "init_db", lambda: None)
     monkeypatch.setattr(referrals.guardrails, "ready_counts", lambda s: {})
+    # people_queue reads companies after its session closes, so db.is_remote_company would look them up
+    # in this process's own database (under pytest, the live jobhunter.db): point it at the test one
+    real = db.remote_company_ids
+    monkeypatch.setattr(db, "remote_company_ids", lambda max_age_s=900.0, bind=None: real(0, bind=eng))
     return eng
 
 
@@ -32,14 +36,20 @@ def _decision(cid: int, pool: str, rank: int | None) -> CompanyDecision:
 
 
 def test_best_bets_lead_the_people_queue_in_shortlist_order(engine):
+    """Only companies in focus are queued (config focus: remote first, then Bengaluru / Hyderabad,
+    2026-11-13); among them the best bets lead in shortlist pool order, whatever the priority."""
     with Session(engine) as s:
         ids = []
         for i, prio in enumerate((90, 80, 70, 10, 5)):
-            c = Company(name=f"C{i}", domain=f"c{i}.com", priority_score=prio)
+            c = Company(name=f"C{i}", domain=f"c{i}.com", priority_score=prio, city=None if i == 4 else "Bengaluru")
             s.add(c)
             s.commit()
             s.refresh(c)
             ids.append(c.id)
+        # the Remote best bet is a remote target: a posting he can do remotely from India
+        s.add(Job(company_id=ids[4], company_name="C4", source="test", fingerprint="c4-remote", title="Software Engineer",
+                  url="https://c4.com/jobs/1", location="Remote - India"))
+        s.add(Company(name="Out", domain="out.com", city="Pune", priority_score=99))   # not in focus: never queued
         # the two lowest-priority companies are the best bets: Remote #1 and Bengaluru #2
         s.add(_decision(ids[4], "Remote", 1))
         s.add(_decision(ids[3], "Bengaluru", 2))
@@ -52,7 +62,7 @@ def test_best_bets_lead_the_people_queue_in_shortlist_order(engine):
 
 def test_a_best_bet_rests_the_shortest_time(engine):
     with Session(engine) as s:
-        c = Company(name="Rested", domain="r.com", tier="reject",
+        c = Company(name="Rested", domain="r.com", tier="reject", city="Bengaluru",
                     notes=f"[refer] {(datetime.now() - timedelta(days=4)).date().isoformat()}")
         s.add(c)
         s.commit()
