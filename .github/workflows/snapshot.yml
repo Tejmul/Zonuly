@@ -10,6 +10,11 @@ on:
   # 2026-12-08: his machine's daily snapshot.publish uploads a fresh snapshot to the release public-data and
   # starts this run; scripts/pick_snapshot.py ships it when it is newer and cut for this code's schema.
   workflow_dispatch:
+  # 2026-12-12 (deploy/oracle/PLAN.md §10): the publisher's token is granted only Tejmul/zonuly-data, so it can no
+  # longer start this run; it deploys itself daily at 10:00 IST (04:30 UTC), after the 08:12 snapshot publish (at
+  # most 50 min). The fresh file (every 30 min) keeps new jobs live in between.
+  schedule:
+    - cron: "30 4 * * *"
 
 jobs:
   smoke:
@@ -27,7 +32,7 @@ jobs:
   # so Development is the live backend the Vercel dashboard proxies to.
   deploy:
     needs: smoke
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency: { group: catalyst-deploy, cancel-in-progress: false }
     env:

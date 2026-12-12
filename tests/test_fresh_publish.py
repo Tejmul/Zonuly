@@ -167,3 +167,31 @@ def test_health_says_what_was_applied(dbfile, monkeypatch):
     assert fp.apply_latest()["applied"]
     st = fp.status()
     assert st["applied_at"] == (T0 + timedelta(hours=1)).isoformat() and st["last_check"]["jobs"] == 1
+
+
+def test_since_follows_the_snapshot_the_public_instance_serves(dbfile, monkeypatch):
+    """PLAN.md §10 (2026-12-12): with the cron deploy, what the live instance serves is the truth; the stamp from the
+    last upload, then FALLBACK_HOURS, only when its /api/health cannot be read."""
+    import httpx
+
+    served = T0 + timedelta(days=1)
+    fp.mark_snapshot(f"{T0.isoformat()}  commit abc  schema x")
+    monkeypatch.setattr(fp, "PUBLIC_API", "https://public.example")
+    seen = []
+
+    def fake_get(url, **k):
+        seen.append(url)
+        return httpx.Response(200, json={"snapshot": {"built_at": served.isoformat()}})
+
+    monkeypatch.setattr(fp.httpx, "get", fake_get)
+    assert fp.since() == served.astimezone(timezone.utc) - timedelta(hours=1)
+    assert seen == ["https://public.example/api/health"]
+
+    monkeypatch.setattr(fp.httpx, "get", lambda url, **k: httpx.Response(503))
+    assert fp.since() == T0.astimezone(timezone.utc) - timedelta(hours=1)       # the stored stamp
+
+    def down(url, **k):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(fp.httpx, "get", down)
+    assert fp.served_snapshot_at() is None

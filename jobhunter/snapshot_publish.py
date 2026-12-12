@@ -33,6 +33,10 @@ log = logging.getLogger(__name__)
 
 _C = ((CONFIG.get("today10") or {}).get("publish") or {})
 WORKFLOW = str(_C.get("workflow", "snapshot.yml"))
+#: 2026-12-12 (deploy/oracle/PLAN.md §10): the deploy workflow lives in the code repo, the files in the data repo, and
+#: the workflow starts on its own daily cron. The publisher starts it too only when told to (needs Actions: write).
+CODE_REPO = str(_C.get("code_repo", "Tejmul/Zonuly"))
+START_WORKFLOW = bool(_C.get("start_workflow", True))
 OUT = ROOT / "data" / "public" / "demo.db"
 
 
@@ -50,10 +54,12 @@ def build() -> dict:
 
 
 def deploy() -> dict:
+    if not START_WORKFLOW:
+        return {"started": False, "skipped": f"start_workflow is off: {WORKFLOW}'s daily cron deploys it"}
     gh = ap._gh()
     if gh is None:
         return {"started": False, "error": "the gh CLI is not installed"}
-    r = ap._run([gh, "workflow", "run", WORKFLOW, "-R", ap.REPO, "--ref", "main"])
+    r = ap._run([gh, "workflow", "run", WORKFLOW, "-R", CODE_REPO, "--ref", "main"])
     if r.returncode != 0:
         return {"started": False, "error": (r.stderr or r.stdout).strip()[:300]}
     return {"started": True, "workflow": WORKFLOW}
@@ -73,13 +79,15 @@ def run() -> dict:
         if out["upload"].get("pushed"):
             out["deploy"] = deploy()
             if out["deploy"].get("started"):
-                # the fresh file now adds to this snapshot (jobhunter/fresh_publish.py)
+                # the fresh file now adds to this snapshot (jobhunter/fresh_publish.py); with the cron deploy it
+                # reads what the public instance serves instead (fresh_publish.since)
                 from jobhunter import fresh_publish
 
                 fresh_publish.mark_snapshot(out["build"].get("stamp"))
     OUT.unlink(missing_ok=True)                         # 220 MB; the .gz stays until the next build
     out["seconds"] = round(time.monotonic() - t0, 1)
-    ok = bool(out.get("deploy", {}).get("started"))
+    dep = out.get("deploy") or {}
+    ok = bool(dep.get("started") or (dep.get("skipped") and (out.get("upload") or {}).get("pushed")))
     if not ok:
         out["error"] = next((v["error"] for v in out.values() if isinstance(v, dict) and v.get("error")),
                             "not published")
