@@ -58,7 +58,8 @@ the old `referrals` / `shortlist` loops, which duplicate the people jobs. They a
      retry at a different hour. Capacity frees up during the day. Never pick another shape (the quota refuses it anyway).
      Always Free Ampere is **2 OCPU and 12 GB in total** per tenancy.
 7. Networking → the VCN's **default security list**: ingress should be **22/tcp only**. Remove anything else. After §2a
-   it will be nothing at all.
+   it will be nothing at all (Tailscale) or 22/tcp from your address only. **That step in §2a is required**: the VM's
+   own firewall is not enough on its own.
 
 ## 2. SSH (Mac)
 ```bash
@@ -73,17 +74,33 @@ CFG
 ssh zonuly 'uname -m; lsb_release -ds'                                  # aarch64, Ubuntu 24.04
 ```
 
-### 2a. Take SSH off the public internet (after §3)
-From the start: keys only, no root login, no passwords (`50-zonuly-ssh.conf`), fail2ban's sshd jail (on by default in
-Ubuntu's package), and ufw allowing only 22/tcp. Then close 22 to the world:
+### 2a. Take SSH off the public internet (after §3) — required
+From the start: keys only, no root login, no passwords (`50-zonuly-ssh.conf`), and fail2ban's sshd jail (on by default in
+Ubuntu's package). **No ufw.** Oracle's Ubuntu image has its own firewall: iptables rules in `/etc/iptables/rules.v4`
+(and `.v6`), loaded at boot by netfilter-persistent, which accept 22/tcp from anywhere and reject the rest. Oracle
+advises against turning ufw on over them, and removing a ufw rule wouldn't close 22 anyway. `lockdown-ssh.sh` edits
+those rules, both live and in the files, and keeps a dated copy of each file it changes. It leaves the other rules
+alone, including the ones for Oracle's instance services at 169.254.x.x.
+
+**The security list is the real wall**: it stops traffic before it reaches the VM. So there are three parts, and none
+is optional: the VM's rule, the security list rule, and the scan from outside.
 - **Tailscale (recommended, free Personal plan):** install the Tailscale app on the Mac and sign in. Then
   `ssh zonuly 'sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh tailscale'`, open the login URL it prints, and point the
   `HostName` in `~/.ssh/config` at the tailnet address it prints. Reconnect over Tailscale, then run
-  `sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh close`. It refuses unless your session already came in over Tailscale,
-  so it can't lock you out. Finally delete the 22/tcp rule from the VCN security list: the VM then has **no open
-  port** on the internet. The SSH tunnel to the API (§7) uses the same address.
-- **Without Tailscale:** `sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh allow <your IP>`, and set the security list's
-  source to `<your IP>/32`. Home connections in India often change address, and then you'd need the break-glass route.
+  `sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh close`. It refuses unless all of these hold: your session reached the
+  VM's own tailnet address, it came from 100.64.0.0/10 (Tailscale's range, not just any `100.*`), and `tailscale whois`
+  knows that address as a peer. So it can't lock you out. Then **delete the 22/tcp ingress rule from the VCN security
+  list** (Networking → VCN → Security Lists → Default → Ingress Rules). Tailscale needs no ingress rule: it connects
+  outbound. The SSH tunnel to the API (§7) uses the tailnet address.
+- **Without Tailscale:** `sudo /opt/zonuly/deploy/oracle/lockdown-ssh.sh allow <your IP>`. Then **change the security
+  list's 22/tcp source to `<your IP>/32`**. Home connections in India often change address, and then you'd need the
+  break-glass route.
+- **Check from outside (required, after the security list change):** on the Mac,
+  `python3 deploy/oracle/scan_from_outside.py <VM public IP>`. Do it from a network that isn't allowed in. With
+  Tailscale any network works, because the public address isn't the tailnet one. With `allow`, use a phone hotspot.
+  It tries 22, 80, 443, 3000, 3100 and 8000. **Every port must say `filtered`.** `OPEN` means the lockdown isn't done.
+  `closed` means the security list still lets that port through to the VM. Check the lockdown on the VM with
+  `sudo iptables -S INPUT | grep -- '--dport 22'`: one rule, with `-i tailscale0` or `-s <your IP>/32`.
 - **Break-glass:** set a long password for `ubuntu` (`sudo passwd ubuntu`), kept **only in your password manager**.
   SSH still refuses passwords; the password works only on Oracle's serial console (*Instance → Console connection →
   Launch Cloud Shell connection*), which reaches the VM even with every port closed. `lockdown-ssh.sh open` undoes the
@@ -94,8 +111,8 @@ Ubuntu's package), and ufw allowing only 22/tcp. Then close 22 to the world:
 ssh zonuly 'curl -fsSL https://raw.githubusercontent.com/Tejmul/Zonuly/main/deploy/oracle/bootstrap.sh | sudo bash'
 ```
 It installs the timezone (Asia/Kolkata), packages, gh, Node and mcporter, the `zonuly` account, `/opt/zonuly` (the code), uv,
-`uv sync --frozen`, Agent Reach, yt-dlp, the keyless Exa config, keys-only SSH, ufw (22 only), unattended upgrades,
-fail2ban and log rotation. **It starts no job.** It's safe to run again.
+`uv sync --frozen`, Agent Reach, yt-dlp, the keyless Exa config, keys-only SSH, unattended upgrades, fail2ban and log
+rotation. It doesn't change the firewall: it prints Oracle's iptables INPUT chain and warns if ufw is on (§2a). **It starts no job.** It's safe to run again.
 
 ## 4. Rehearsal (VM, before any secret is on it, so nothing can reach the outside)
 Right after bootstrap there's no env file, no gh login and no Gmail password on the VM. A tick on a **copy** of last
@@ -113,9 +130,19 @@ ssh zonuly 'sudo rm /var/lib/zonuly/rehearsal.db*'
 Read the summary: the steps ran, people and companies were written, and the only errors are the missing credentials.
 
 ## 5. Secrets (VM)
-1. **Env file:** on the Mac, `deploy/oracle/make-vm-env.sh .env > /tmp/zonuly.env`. It copies by allowlist only:
-   OpenRouter, Exa, the read-only GitHub token and IndexNow. X cookies, Apify, scrape.do and Zoho are left out.
-   `WITH_GMAIL=1` adds the Gmail app password, which only the tick's reply check reads. Then:
+1. **Env file.** First make the scrapers' own GitHub token **for the VM**: a fine-grained token, public repositories
+   read-only (it only raises the API rate limit), with an expiry date. Save it to a file, e.g. `~/zonuly-vm-gh-read.txt`.
+   The Mac's `GITHUB_TOKEN` is **never** copied: it belongs to the Mac, and the VM gets a token of its own. Then on the Mac:
+   `deploy/oracle/make-vm-env.sh --github-read-token ~/zonuly-vm-gh-read.txt > /tmp/zonuly.env`.
+   - It refuses if the file is missing or empty, or if GitHub doesn't say clearly that the token **can't push** to
+     Tejmul/Zonuly (a bad token or no network also stops it).
+   - The other keys are copied from `.env` by allowlist only: OpenRouter, Exa and IndexNow. X cookies, Apify,
+     scrape.do and Zoho are left out. `--with-gmail` adds the Gmail app password, which only the tick's reply check reads.
+   - It prints key names only, never values.
+   - There is no comment after a value, because systemd's `EnvironmentFile=` would keep it as part of the value.
+     `ZONULY_SENDING_DISABLED=1` is on a line of its own (`tests/test_vm_env_file.py` reads the file the way systemd does).
+
+   Then:
    ```bash
    scp /tmp/zonuly.env zonuly:/tmp/ && rm /tmp/zonuly.env
    ssh zonuly 'sudo install -o zonuly -g zonuly -m 600 /tmp/zonuly.env /etc/zonuly/zonuly.env && rm /tmp/zonuly.env'
@@ -168,7 +195,15 @@ Read the summary: the steps ran, people and companies were written, and the only
   the inbox. The CSV and the leads sheet are files written only when you run an export by hand.
 - From §5 to step 5 the VM holds credentials but runs nothing by itself. Don't run jobs there by hand until step 1 is done.
 - Mail can't go out from the VM at any point: every unit and the env file set `ZONULY_SENDING_DISABLED=1`, which makes
-  every send path refuse in code, whatever `outreach.send_mode` says.
+  every send path refuse in code, whatever `outreach.send_mode` says. In code the switch fails closed: anything but
+  empty, 0, false, no or off counts as on.
+- The env file **overrides** the units' own `Environment=` line, so a bad value there would win. That's why every unit
+  also runs a check before it starts (`ExecStartPre`): it won't start unless the value it actually gets is exactly
+  `1`. Check it on the VM:
+  `systemd-run --wait --pipe -p EnvironmentFile=/etc/zonuly/zonuly.env -p Environment=ZONULY_SENDING_DISABLED=1 sh -c 'echo "[$ZONULY_SENDING_DISABLED]"'`
+  must print `[1]`. (`systemctl show <unit> -p Environment` lists only the `Environment=` lines, not the file's
+  values, so it can't tell you this.) After step 5, `systemctl --failed 'zonuly-*'` must be empty: a unit that refused
+  to start shows up there.
 
 1. **Mac: stop everything.** `python scripts/run.py schedule uninstall --all`. It unloads every `com.zonuly` agent and
    moves the plists to `~/Library/LaunchAgents.zonuly-off/`, because launchd reloads its folder at login and that

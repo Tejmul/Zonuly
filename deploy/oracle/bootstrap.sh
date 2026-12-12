@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/Tejmul/Zonuly/main/deploy/oracle/bootstrap.sh | sudo bash
 #   (or: sudo bash deploy/oracle/bootstrap.sh from a checkout)
 # It installs the tools, the `zonuly` account, the code in /opt/zonuly, the Python env (uv sync --frozen), the
-# research tools the scrapers shell out to (Agent Reach, yt-dlp, mcporter → keyless Exa, gh), SSH hardening, ufw,
+# research tools the scrapers shell out to (Agent Reach, yt-dlp, mcporter → keyless Exa, gh), SSH hardening, firewall check,
 # unattended upgrades and log rotation. It does NOT start any job and does NOT touch secrets: that is the cutover
 # (deploy/oracle/README.md), so the Mac and this VM never run the schedule at the same time.
 set -euo pipefail
@@ -26,7 +26,7 @@ timedatectl set-timezone Asia/Kolkata
 say "packages"
 apt-get update -q
 apt-get install -y -q git sqlite3 zstd build-essential curl wget ca-certificates gnupg unzip \
-  ufw unattended-upgrades fail2ban logrotate rclone python3 jq
+  unattended-upgrades fail2ban logrotate rclone python3 jq
 if ! command -v gh >/dev/null; then
   install -d -m 755 /etc/apt/keyrings
   wget -qO /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg
@@ -74,10 +74,16 @@ say "ssh: keys only"
 install -m 644 "$CODE/deploy/oracle/files/50-zonuly-ssh.conf" /etc/ssh/sshd_config.d/50-zonuly-ssh.conf
 sshd -t && { systemctl reload ssh 2>/dev/null || systemctl restart ssh; }
 
-say "firewall: 22/tcp only"
-ufw allow OpenSSH >/dev/null
-ufw --force enable >/dev/null
-ufw status | sed -n '1,6p'
+say "firewall: Oracle's own iptables rules (22/tcp + a final REJECT); no ufw — Oracle advises against it on its images"
+if [ -f /etc/iptables/rules.v4 ]; then
+  iptables -S INPUT | sed 's/^/  /'
+  echo "  ingress stays 22/tcp only; lockdown-ssh.sh narrows that to Tailscale or one address (README §2a)"
+else
+  echo "  WARNING: /etc/iptables/rules.v4 is missing — not Oracle's Ubuntu image? lockdown-ssh.sh needs it"
+fi
+if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
+  echo "  WARNING: ufw is active on top of Oracle's iptables rules; run 'ufw disable'"
+fi
 
 say "unattended security upgrades, fail2ban, log rotation"
 install -m 644 "$CODE/deploy/oracle/files/20auto-upgrades" /etc/apt/apt.conf.d/20auto-upgrades

@@ -164,8 +164,9 @@ you. Healthchecks (§2.7) covers the case where the whole box is down.
 - **The crypt password must live somewhere other than the VM** (your password manager). Without it the backups can't be read.
 
 ### 2.9 Security
-SSH keys only (`PasswordAuthentication no`, `PermitRootLogin no`), ufw allowing 22/tcp only (added before ufw is
-enabled, so the session survives), Oracle's VCN security list on 22 only, unattended-upgrades for security
+SSH keys only (`PasswordAuthentication no`, `PermitRootLogin no`), Oracle's own iptables rules
+(not ufw: Oracle advises against it on its images; review 2026-12-12) narrowed by `lockdown-ssh.sh` to Tailscale or one
+address, the VCN security list rule removed or narrowed to match (required) and checked by `scan_from_outside.py`, unattended-upgrades for security
 updates, fail2ban for sshd. No secrets in the repo. `/etc/zonuly` is 0700.
 
 ### 2.10 Demo snapshot automation: **yes, it exists already**
