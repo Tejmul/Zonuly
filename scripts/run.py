@@ -334,7 +334,7 @@ def backup_cmd() -> None:
     _echo(backup.run())
 
 
-schedule_app = typer.Typer(add_completion=False, help="The timetable (config schedule:) — launchd is the only scheduler")
+schedule_app = typer.Typer(add_completion=False, help="The timetable (config schedule:) — launchd on the Mac, systemd on the Oracle VM; one machine at a time")
 app.add_typer(schedule_app, name="schedule")
 
 
@@ -364,13 +364,42 @@ def schedule_check() -> None:
 
 
 @schedule_app.command("install")
-def schedule_install(jobs: list[str] = typer.Argument(..., help="job names, e.g. tick.free audit backup"),
-                     dry_run: bool = typer.Option(False, "--dry-run")) -> None:
-    """Write and load the LaunchAgents of the NAMED enabled jobs only."""
+def schedule_install(jobs: list[str] = typer.Argument(None, help="job names, e.g. tick.free audit backup"),
+                     dry_run: bool = typer.Option(False, "--dry-run"),
+                     systemd: bool = typer.Option(False, "--systemd", help="Linux: systemd units, not LaunchAgents"),
+                     all_jobs: bool = typer.Option(False, "--all", help="with --systemd: every enabled job (and "
+                                                   "remove the units of jobs no longer enabled)"),
+                     user: str = typer.Option("zonuly", help="with --systemd: the account the jobs run as"),
+                     home: str = typer.Option("/var/lib/zonuly", help="with --systemd: that account's home"),
+                     api: bool = typer.Option(True, help="with --systemd: also the API on 127.0.0.1:8000")) -> None:
+    """Write and load the LaunchAgents of the NAMED enabled jobs only — or, with --systemd (the Oracle VM,
+    deploy/oracle/README.md), the systemd units of the named jobs or of --all enabled ones. Jobs that send mail
+    or spend money are refused by name either way under systemd."""
     _setup_logging()
     from jobhunter import schedule
 
+    if systemd:
+        if not jobs and not all_jobs:
+            raise typer.BadParameter("name the jobs, or --all")
+        _echo(schedule.install_systemd(None if all_jobs else list(jobs), user=user, home=home, api=api,
+                                       dry_run=dry_run))
+        return
+    if not jobs:
+        raise typer.BadParameter("name the jobs (launchd installs only named jobs)")
     _echo(schedule.install(jobs, dry_run=dry_run))
+
+
+@schedule_app.command("uninstall")
+def schedule_uninstall(all_jobs: bool = typer.Option(False, "--all", help="required: every ZoNuLy job on this machine")) -> None:
+    """Take every ZoNuLy job off THIS machine — the cutover's first step and the rollback's. Mac: unload every
+    com.zonuly agent and move the plists to ~/Library/LaunchAgents.zonuly-off/ (launchd reloads its folder at login).
+    Linux: stop, disable and delete the generated systemd units. Prints what is still loaded (should be nothing)."""
+    _setup_logging()
+    from jobhunter import schedule
+
+    if not all_jobs:
+        raise typer.BadParameter("this stops every ZoNuLy job here — pass --all to confirm")
+    _echo(schedule.uninstall())
 
 
 @schedule_app.command("run")
