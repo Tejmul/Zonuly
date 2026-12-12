@@ -137,6 +137,9 @@ def test_the_backup_is_restored_and_checked_every_morning_in_a_free_slot(tmp_pat
     svc = (tmp_path / "zonuly-backup-verify.service").read_text()
     timer = (tmp_path / "zonuly-backup-verify.timer").read_text()
     assert "deploy/oracle/verify-backup.sh" in svc and "hc-ping.sh backup.verify" in svc
-    assert "OnCalendar=*-*-* 06:10:00" in timer and "Persistent=true" in timer
+    # 06:10 IST, in this machine's clock (a UTC CI runner gets 00:40; the VM is set to IST and gets 06:10)
+    want = schedule.on_calendar(schedule.VM_JOBS["backup.verify"], schedule._ist_offset_minutes())
+    assert f"OnCalendar={want[0]}" in timer and "Persistent=true" in timer
+    assert schedule.on_calendar(schedule.VM_JOBS["backup.verify"]) == ["*-*-* 06:10:00"]
     taken = set().union(*(schedule._start_minutes(s) for s in schedule.JOBS.values() if s.get("enabled")))
     assert schedule._start_minutes(schedule.VM_JOBS["backup.verify"]).isdisjoint(taken)
