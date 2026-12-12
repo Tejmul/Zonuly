@@ -6,6 +6,7 @@
 # `zdrive-crypt` (crypt over zdrive:zonuly-backups). Idempotent: re-running replaces both remotes.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+cd /   # zonuly cannot read the caller's directory
 ZUSER="${ZUSER:-zonuly}"
 set -a; . /etc/zonuly/backup-crypt.env; set +a
 : "${ZONULY_BACKUP_CRYPT_PASSWORD:?}" "${ZONULY_BACKUP_CRYPT_SALT:?}"

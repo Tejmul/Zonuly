@@ -8,6 +8,7 @@
 # (deploy/oracle/README.md), so the Mac and this VM never run the schedule at the same time.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+cd /   # commands run as zonuly must not start in the caller's directory, which zonuly cannot read (CI rehearsal)
 
 REPO_URL="${REPO_URL:-https://github.com/Tejmul/Zonuly.git}"
 BRANCH="${BRANCH:-main}"
@@ -39,11 +40,12 @@ if ! command -v gh >/dev/null; then
   apt-get update -q && apt-get install -y -q gh
 fi
 # mcporter 0.13.13 requires Node >= 24 (CI rehearsal 2026-12-12: Node 22 only warned at install, EBADENGINE)
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 24 ]; then
+# The apt Node in /usr/bin, by path: another node earlier on PATH (/usr/local/bin on CI runners) must not decide.
+if ! [ -x /usr/bin/node ] || [ "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -lt 24 ]; then
   curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
   apt-get install -y -q nodejs
 fi
-command -v mcporter >/dev/null || npm install -g "mcporter@${MCPORTER_VERSION}"
+[ -x /usr/bin/mcporter ] || PATH="/usr/bin:$PATH" /usr/bin/npm install -g --prefix /usr "mcporter@${MCPORTER_VERSION}"
 
 say "account $ZUSER, $CODE, $ZHOME, /etc/zonuly"
 id "$ZUSER" >/dev/null 2>&1 || useradd --system --home-dir "$ZHOME" --create-home --shell /usr/sbin/nologin "$ZUSER"

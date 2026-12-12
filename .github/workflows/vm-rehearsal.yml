@@ -29,8 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: sshd, as Oracle's image has it
-        run: sudo apt-get update -q && sudo apt-get install -y -q openssh-server
+      - name: make the runner look like Oracle's image (sshd; no runner-installed Node in /usr/local)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q openssh-server
+          sudo rm -f /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+          ! command -v node || node --version
 
       - name: bootstrap.sh
         run: sudo env BRANCH="$BRANCH" bash deploy/oracle/bootstrap.sh
@@ -47,6 +50,8 @@ jobs:
           test -L /opt/zonuly/.env
           for t in uv agent-reach yt-dlp; do sudo -u zonuly -H test -x "/var/lib/zonuly/.local/bin/$t"; done
           command -v gh node mcporter rclone sqlite3 zstd
+          test "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -ge 24
+          sudo -u zonuly env -i HOME=/var/lib/zonuly PATH=/var/lib/zonuly/.local/bin:/usr/local/bin:/usr/bin:/bin mcporter --version
           sudo -u zonuly -H grep -q '"exa"' /var/lib/zonuly/.mcporter/mcporter.json
           sudo sshd -T | grep -qx 'passwordauthentication no'
           sudo sshd -T | grep -qx 'permitrootlogin no'

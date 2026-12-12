@@ -5,6 +5,7 @@
 # running keeps its old code until it ends; the next run uses the new code.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
+cd /   # zonuly cannot read the caller's directory
 ZUSER=zonuly; CODE=/opt/zonuly; UV=/var/lib/zonuly/.local/bin/uv
 BRANCH="${BRANCH:-main}"
 # as zonuly, with the clean HOME and PATH its systemd units get (bootstrap.sh, CI rehearsal 2026-12-12)
