@@ -74,6 +74,8 @@ _TZ_BY_REGION = {"us": "America/New_York", "remote": "America/New_York", "uk": "
 # outbox/ instead of leaving the machine. gmail: the real thing, after gmail-auth.
 # "live" is accepted as another name for gmail (2026-10-14).
 SEND_MODE = {"live": "gmail"}.get(str(_O.get("send_mode", "dryrun")).lower(), str(_O.get("send_mode", "dryrun")).lower())
+if gmail.sending_disabled():        # 2026-12-12: a machine that must never send (the Oracle VM) — config cannot override
+    SEND_MODE = "dryrun"
 OUTBOX = ROOT / "outbox"
 
 
@@ -370,6 +372,7 @@ def send_email(email_id: int, *, ignore_window: bool = False, inbox: str | None 
             result = (gmail.sent_already(to, subject, utcnow() - timedelta(days=3)) if retried else None) \
                 or gmail.send(to, subject, body, in_reply_to=in_reply_to)
         elif SEND_MODE == "gmail":
+            gmail.refuse_if_disabled()
             svc = gmail.service()
             result = svc.users().messages().send(userId="me", body=_build_message(to, subject, body, thread_id)).execute()
         else:

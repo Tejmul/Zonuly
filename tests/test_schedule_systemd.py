@@ -92,3 +92,46 @@ def test_install_writes_the_units_and_removes_only_its_own_stale_ones(tmp_path, 
 def test_systemd_install_is_refused_on_the_mac(monkeypatch):
     monkeypatch.setattr(schedule.sys, "platform", "darwin")
     assert "error" in schedule.install_systemd(None, dry_run=True)
+
+
+def test_forbidden_jobs_stay_off_even_when_config_turns_them_on_and_the_timers_are_reinstalled(tmp_path, monkeypatch):
+    """Tejmul, 2026-12-12: "Does a test check that Apify, the paid tick, the send agent and the X session can't run
+    even if they're turned on in config.yaml and the timers are reinstalled?" """
+    monkeypatch.setattr(schedule.sys, "platform", "linux")
+    jobs = dict(schedule.JOBS)
+    for name, cmd in {"tick.send": ["tick", "run", "--kind", "send"], "tick.paid": ["tick", "run", "--kind", "paid"],
+                      "apify": ["tick", "run", "--kind", "apify"], "referrals": ["referrals", "run"],
+                      "shortlist": ["tick", "run", "--kind", "shortlist"]}.items():
+        jobs[name] = {"label": f"com.zonuly.{name}", "command": cmd, "minutes": [1], "budget_seconds": 60,
+                      "lock": "none", "enabled": True}
+    for name in ("social.x", "social.x_api"):
+        jobs[name] = {**jobs[name], "enabled": True}
+    monkeypatch.setattr(schedule, "JOBS", jobs)
+    for _ in range(2):                                    # installed, then reinstalled
+        out = schedule.install_systemd(None, unit_dir=tmp_path, **U)
+    explicit = schedule.install_systemd(["tick.send", "apify", "social.x", "tick.paid"], unit_dir=tmp_path, **U)
+    assert all("refused" in explicit[n] for n in ("tick.send", "apify", "social.x", "tick.paid"))
+    text = "\n".join(p.read_text() for p in tmp_path.iterdir())
+    for bad in ("--kind send", "--kind paid", "--kind apify", "--kind shortlist", "referrals run", "social.x"):
+        assert bad not in text, bad
+    assert all("refused" in out[n] for n in ("tick.send", "tick.paid", "apify", "referrals", "shortlist", "social.x"))
+
+
+def test_every_unit_forbids_sending_whatever_config_says():
+    units = {}
+    for n in schedule.systemd_jobs(None)[0]:
+        units.update(schedule.systemd_units(n, schedule.JOBS[n], **U))
+    units.update(schedule.api_unit(**U))
+    assert units and all("Environment=ZONULY_SENDING_DISABLED=1" in t for f, t in units.items() if f.endswith(".service"))
+
+
+def test_the_backup_is_restored_and_checked_every_morning_in_a_free_slot(tmp_path, monkeypatch):
+    """Tejmul, 2026-12-12: "Should the restore check run on a schedule, not just by hand?" """
+    monkeypatch.setattr(schedule.sys, "platform", "linux")
+    schedule.install_systemd(None, unit_dir=tmp_path, **U)
+    svc = (tmp_path / "zonuly-backup-verify.service").read_text()
+    timer = (tmp_path / "zonuly-backup-verify.timer").read_text()
+    assert "deploy/oracle/verify-backup.sh" in svc and "hc-ping.sh backup.verify" in svc
+    assert "OnCalendar=*-*-* 06:10:00" in timer and "Persistent=true" in timer
+    taken = set().union(*(schedule._start_minutes(s) for s in schedule.JOBS.values() if s.get("enabled")))
+    assert schedule._start_minutes(schedule.VM_JOBS["backup.verify"]).isdisjoint(taken)

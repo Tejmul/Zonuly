@@ -223,6 +223,7 @@ def _smtp_send(msg: EmailMessage) -> dict:
     """
     from jobhunter.outreach import gmail
 
+    gmail.refuse_if_disabled()
     pw = gmail.app_password()
     if not gmail.ADDRESS or not pw:
         raise gmail.GmailNotConfigured("Gmail app password missing (GMAIL_APP_PASSWORD)")
